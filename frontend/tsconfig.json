@@ -1,0 +1,19 @@
+{
+  // Type checking of the JavaScript / JSX code with TypeScript (npm run typecheck; also a GitHub check).
+  // Nothing is compiled by TypeScript: Vite builds the .jsx files as before. Types come from the packages, from
+  // JSDoc comments in the code (@param, @type, @typedef) and from src/types/*.d.ts.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": [],
+    "strict": false,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.js", "src/**/*.jsx", "src/types/**/*.d.ts"]
+}

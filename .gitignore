@@ -1,0 +1,11 @@
+node_modules/
+dist/
+backend/storage/
+backups/
+.env
+.env.*
+!.env.example
+deploy/certs/*.pem
+deploy/certs/*.key
+*.log
+coverage/

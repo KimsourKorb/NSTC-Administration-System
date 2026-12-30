@@ -1,0 +1,9 @@
+#!/bin/sh
+# Creates the least-privilege runtime role used by the API. Runs once, on first database start.
+set -eu
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
+CREATE ROLE nstc_app LOGIN PASSWORD '${APP_DB_PASSWORD}';
+GRANT CONNECT ON DATABASE ${POSTGRES_DB} TO nstc_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${POSTGRES_USER} IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nstc_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${POSTGRES_USER} IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO nstc_app;
+SQL

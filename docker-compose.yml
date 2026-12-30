@@ -1,0 +1,103 @@
+# NSTC Admin — production stack: PostgreSQL, one-shot migrations, API+UI, nginx (HTTPS), encrypted backups.
+# Copy .env.example to .env and fill in every value before `docker compose up -d`.
+name: nstc
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nstc
+      POSTGRES_USER: nstc_owner
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD}
+      APP_DB_PASSWORD: ${DB_APP_PASSWORD:?set DB_APP_PASSWORD}
+      TZ: Asia/Phnom_Penh
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/db-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nstc_owner -d nstc"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+  # Runs migrations and reference-data seeding as the schema owner, then exits.
+  migrate:
+    build: .
+    image: nstc-admin:${APP_VERSION:-latest}
+    command: ["node", "src/db/seed.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://nstc_owner:${DB_OWNER_PASSWORD}@db:5432/nstc
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?set DATA_ENCRYPTION_KEY}
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [internal]
+    restart: "no"
+
+  app:
+    image: nstc-admin:${APP_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      # Least-privilege runtime role: no DDL, and no UPDATE/DELETE on the audit log.
+      DATABASE_URL: postgres://nstc_app:${DB_APP_PASSWORD}@db:5432/nstc
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY}
+      MIGRATE_ON_START: "false"
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "1"
+      DB_POOL_MAX: ${DB_POOL_MAX:-20}
+      # One API process per processor core.
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      BACKUP_DIR: /backups
+      TZ: Asia/Phnom_Penh
+    volumes:
+      - storage:/data/storage
+      - backups:/backups:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    networks: [internal]
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+    depends_on:
+      app: { condition: service_healthy }
+    networks: [internal]
+
+  backup:
+    build: ./deploy/backup
+    image: nstc-backup:${APP_VERSION:-latest}
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/backup/entrypoint.sh"]
+    environment:
+      PGHOST: db
+      PGDATABASE: nstc
+      PGUSER: nstc_owner
+      PGPASSWORD: ${DB_OWNER_PASSWORD}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:?set BACKUP_PASSPHRASE}
+      BACKUP_CRON: ${BACKUP_CRON:-15 2 * * *}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      TZ: Asia/Phnom_Penh
+    volumes:
+      - ./deploy/backup:/backup:ro
+      - backups:/backups
+      - storage:/data/storage:ro
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [internal]
+
+volumes:
+  pgdata:
+  storage:
+  backups:
+
+networks:
+  internal:

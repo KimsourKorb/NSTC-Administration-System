@@ -1,0 +1,40 @@
+# Weekly pull requests for package updates and security fixes. Each one runs the CI before it can be merged.
+#
+# Only minor and patch versions are proposed automatically. Major versions (React 19, Express 5, Node 26 …) contain
+# breaking changes: upgrade them on purpose, one at a time, and test them like any other change.
+# Security problems in any version are still caught by the "Package security check" in the CI.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /backend
+    schedule: { interval: weekly, day: monday, time: "02:00", timezone: Asia/Phnom_Penh }
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: weekly, day: monday, time: "02:00", timezone: Asia/Phnom_Penh }
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      # React and react-dom must always move together.
+      react: { patterns: ["react", "react-dom"] }
+      minor-and-patch: { update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: docker
+    directories: [/, /deploy/backup]
+    schedule: { interval: monthly }
+    # No major versions: Node.js stays on the line the app is tested with (22 LTS), and the backup image must stay on the
+    # database's PostgreSQL version (16), or backups cannot be restored. Move to a new line deliberately, both together.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

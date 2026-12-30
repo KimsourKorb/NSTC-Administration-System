@@ -1,0 +1,116 @@
+# Runs on every push and pull request: backend type check and tests against PostgreSQL 16, frontend type check and build, Docker image build,
+# and a check of the packages for known security problems.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nstc
+          POSTGRES_PASSWORD: nstc_dev_pw
+          POSTGRES_DB: nstc_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nstc -d nstc_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://nstc:nstc_dev_pw@localhost:5432/nstc_test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Syntax check of every source file
+        run: find src scripts -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Type check (TypeScript checks the JavaScript; nothing is compiled)
+        run: npm run typecheck
+      - name: Tests (migrations from scratch, then every module)
+        run: npm test
+
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Type check (TypeScript checks the JavaScript; nothing is compiled)
+        run: npm run typecheck
+      - run: npm run build
+      - name: Build output is complete
+        run: test -f dist/index.html && ls dist/assets | grep -q '\.js$'
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the production image (not pushed)
+        run: docker build --pull -t nstc-admin:ci .
+      - name: Build the backup image and check its tools
+        run: |
+          docker build --pull -t nstc-backup:ci deploy/backup
+          docker run --rm nstc-backup:ci sh -c 'openssl version && pg_dump --version && pg_restore --version'
+          # Backups must be made with the database's own PostgreSQL major version, or they cannot be restored.
+          db=$(grep -A1 '^  db:' docker-compose.yml | grep -o 'postgres:[0-9]*' | cut -d: -f2)
+          dump=$(docker run --rm nstc-backup:ci pg_dump --version | grep -o '[0-9]*' | head -1)
+          echo "database PostgreSQL $db, backup pg_dump $dump"; test "$db" = "$dump"
+          sh -n deploy/backup/backup.sh deploy/backup/entrypoint.sh deploy/backup/restore-org.sh
+          bash -n deploy/install.sh deploy/restore-check.sh deploy/loadtest-staging.sh deploy/reset-password.sh deploy/restore-org.sh
+      - name: The image starts and refuses to run without its secrets
+        run: |
+          set +e
+          out=$(docker run --rm -e NODE_ENV=production nstc-admin:ci node -e "import('./src/config.js').then(()=>process.exit(0)).catch((e)=>{console.error(e.message);process.exit(3)})" 2>&1)
+          code=$?
+          echo "$out"
+          test "$code" = "3" && echo "$out" | grep -q "DATABASE_URL\|DATA_ENCRYPTION_KEY"
+
+  audit:
+    name: Package security check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Backend (production packages, high and critical)
+        working-directory: backend
+        run: npm audit --omit=dev --audit-level=high
+      - name: Frontend (high and critical)
+        working-directory: frontend
+        run: npm audit --audit-level=high

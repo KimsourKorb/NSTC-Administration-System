@@ -1,0 +1,14 @@
+KhmerOSsiemreap.ttf — Khmer OS Siemreap
+KhmerOSmuollight.ttf — Khmer OS Muol Light
+Copyright 2005-2006 Danh Hong, Open Forum of Cambodia (Khmer Software Initiative).
+
+These fonts are free software; you can redistribute it and/or modify it under the terms of the
+GNU Lesser General Public License as published by the Free Software Foundation; either
+version 2.1 of the License, or (at your option) any later version.
+
+They are distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
+the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser
+General Public License (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) for more details.
+
+Used unmodified to print details on the official NSTC forms and ID cards (also served to the browser for the card preview).
+Source: Debian package fonts-khmeros 5.0 (http://www.khmeros.info/).
