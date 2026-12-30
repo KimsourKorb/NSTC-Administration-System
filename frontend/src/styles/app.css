@@ -396,7 +396,7 @@ img.org-logo--img { width: 48px; height: 48px; border-radius: var(--radius-full)
 .period { display: grid; gap: 4px; }
 .period__dates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .period__dates .nstc-input { width: 150px; }
-.seg { display: inline-flex; justify-self: start; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; }
+.seg { display: inline-flex; flex-wrap: wrap; justify-self: start; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; }
 .seg button { border: 0; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; padding: 7px 14px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--border-strong); }
 .seg button.is-on { background: var(--action); color: #fff; font-weight: 600; }
@@ -406,11 +406,15 @@ img.org-logo--img { width: 48px; height: 48px; border-radius: var(--radius-full)
 .printforms__list { display: grid; gap: var(--space-2); }
 .printforms__item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .printforms__missing { display: grid; gap: var(--space-2); }
-.printforms__missing ul { margin: 0; padding-left: 1.2rem; columns: 2 14rem; }
+.printforms__missing ul, .printforms__open ul { margin: 0; padding-left: 1.2rem; columns: 2 14rem; }
+.printforms__open { margin-bottom: 0; }
+.printforms__open > div { flex: 1; min-width: 0; }
+.printforms__open ul { margin-top: var(--space-2); }
 .printforms__missing .linkbtn { justify-self: start; }
 .rec { padding: var(--space-4); max-width: 1100px; }
 .rec__intro { margin: 0 0 var(--space-4); max-width: 80ch; color: var(--ink-muted); }
 .rec-sec { border: 1px solid var(--border); margin-top: -1px; }
+.rec-sec__hint { margin: 0; padding: var(--space-3) var(--space-4) 0; }
 .rec-sec__title { margin: 0; display: flex; align-items: center; gap: 10px; background: var(--surface-subtle); padding: 10px var(--space-4); font-size: 16px; font-weight: 600; border-bottom: 1px solid var(--border); }
 .rec-sec__title .linkbtn { margin-left: auto; font-weight: 400; }
 .rec-sec__no { flex: none; min-width: 28px; padding: 1px 8px; border-radius: 999px; background: var(--action); color: #fff; font-size: 13px; text-align: center; }

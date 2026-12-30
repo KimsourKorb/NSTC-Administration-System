@@ -16,14 +16,21 @@ const LABEL = {
   'school.name': ['សាលា', 'School'],
   'school.province': ['រាជធានី/ខេត្តនៃសាលា', 'School capital / province'],
   'school.grade': ['ថ្នាក់ទី', 'Grade'],
+  'school.class_name': ['ថ្នាក់ (ក/ខ/គ ឬ A/B/C)', 'Class (A/B/C)'],
+  'school.shift': ['វេនសិក្សា', 'Shift'],
   'school.academic_year': ['ឆ្នាំសិក្សា', 'Academic year'],
   'university.name': ['សាកលវិទ្យាល័យ', 'University'],
+  'university.province': ['រាជធានី/ខេត្តនៃសាកលវិទ្យាល័យ', 'University capital / province'],
   'university.major': ['ឯកទេស', 'Major'],
   'university.year': ['ឆ្នាំទី', 'Year of study'],
+  'university.generation': ['ជំនាន់ទី', 'Generation'],
+  'university.class_days': ['ថ្ងៃសិក្សា (ចន្ទ-សុក្រ / សៅរ៍-អាទិត្យ)', 'Class days (Mon–Fri / Sat–Sun)'],
+  'university.shift': ['វេនសិក្សា', 'Shift'],
   'university.academic_year': ['ឆ្នាំសិក្សា', 'Academic year'],
   'work.position': ['តួនាទីក្នុងអង្គភាព', 'Position'],
-  'work.unit': ['អង្គភាព', 'Unit'],
+  'work.office': ['ការិយាល័យ', 'Office'],
   'work.ministry': ['ក្រសួង', 'Ministry'],
+  'work.province': ['រាជធានី/ខេត្តនៃអង្គភាព', 'Workplace capital / province'],
 };
 
 const isForeign = (person) => Boolean(person.nationality) && person.nationality !== 'KH';
@@ -37,9 +44,9 @@ export function requiredPaths(person, profile = person.profile || {}) {
   const foreign = isForeign(person);
   const paths = ['phone', 'occupation', 'discipline', 'height_cm', 'shirt_size', 'shoe_size'];
   if (!foreign) paths.push('id_card_no');
-  if (profile.occupation === 'student') paths.push('school.name', 'school.province', 'school.grade', 'school.academic_year');
-  if (profile.occupation === 'university') paths.push('university.name', 'university.major', 'university.year', 'university.academic_year');
-  if (CIVIL.includes(profile.occupation)) paths.push('work.position', 'work.unit', 'work.ministry');
+  if (profile.occupation === 'student') paths.push('school.name', 'school.province', 'school.grade', 'school.class_name', 'school.shift', 'school.academic_year');
+  if (profile.occupation === 'university') paths.push('university.name', 'university.province', 'university.major', 'university.year', 'university.generation', 'university.class_days', 'university.shift', 'university.academic_year');
+  if (CIVIL.includes(profile.occupation)) paths.push('work.position', 'work.office', 'work.ministry', 'work.province');
   if (coach && foreign) paths.push('passport_no', 'passport_expiry');
   return paths;
 }
@@ -60,7 +67,7 @@ export function missingDetails(person, { passport = null, kind } = {}) {
     if (path === 'id_card_no') return filled(f.id_card_no) || filled(person.national_id);
     if (path === 'passport_no') return filled(f.passport_no) || filled(passport?.doc_number);
     if (path === 'passport_expiry') return filled(f.passport_expiry) || filled(passport?.expiry_date);
-    if (path === 'work.unit') return filled(f.work?.unit) || filled(f.work?.office);
+    if (path === 'work.office') return filled(f.work?.office) || filled(f.work?.unit);
     return filled(read(f, path));
   };
   return requiredPaths(p, f).filter((path) => !has(path)).map((key) => ({ key, km: LABEL[key][0], en: LABEL[key][1] }));

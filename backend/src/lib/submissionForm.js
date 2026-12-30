@@ -23,6 +23,9 @@ export const detailsSchema = z.preprocess(latin, z.strictObject({
   national_championship: z.strictObject({ year: year(), venue: optStr(120), rank: optStr(60) }).optional(),
 }));
 
+/** Where someone works: the office (ការិយាល័យ) of civil servants, the unit of the others. */
+const workKey = (p) => (p.occupation === 'private' ? 'unit' : 'office');
+const workplace = (p) => p.work?.[workKey(p)] || p.work?.unit || p.work?.office;
 const blank = (v) => v === undefined || v === null || v === '';
 /** The entry of the latest year (the last one when no year is given). */
 const latest = (rows = []) => rows.reduce((best, r) => (!best || (r.year ?? 0) >= (best.year ?? 0) ? r : best), undefined);
@@ -33,7 +36,7 @@ export function detailsOf(kind, person) {
   const p = person.profile || {};
   const study = p.occupation === 'student' ? { workplace: p.school?.name, study_level: p.school?.grade, academic_year: p.school?.academic_year }
     : p.occupation === 'university' ? { workplace: p.university?.name, study_level: p.university?.year, academic_year: p.university?.academic_year } : {};
-  const work = WORKING.includes(p.occupation) ? { position: p.work?.position, workplace: p.work?.unit || p.work?.office } : {};
+  const work = WORKING.includes(p.occupation) ? { position: p.work?.position, workplace: workplace(p) } : {};
   return pruneValue({
     ...pick(p, ['height_cm', 'weight_kg', 'shoe_size', 'shirt_size', 'pants_size', 'discipline', 'marital_status', 'started_year', 'club', 'national_team_year',
       'occupation', 'sea_participated']),
@@ -79,7 +82,7 @@ export function applyDetails(kind, person, d, mode) {
     const s = group({ name: p.university?.name, year: p.university?.year, academic_year: p.university?.academic_year }, { name: d.workplace, year: d.study_level, academic_year: d.academic_year }, ['name', 'year', 'academic_year']);
     p.university = { ...(p.university || {}), ...s };
   } else delete p.university;
-  if (WORKING.includes(p.occupation)) p.work = group({ ...(p.work || {}), unit: p.work?.unit || p.work?.office }, { position: d.position, unit: d.workplace }, ['position', 'unit']);
+  if (WORKING.includes(p.occupation)) p.work = group({ ...(p.work || {}), [workKey(p)]: workplace(p) }, { position: d.position, [workKey(p)]: d.workplace }, ['position', workKey(p)]);
   else delete p.work;
 
   if (kind === 'athlete') p.best_result = group(p.best_result, d.best_result, ['result', 'competition', 'venue']);

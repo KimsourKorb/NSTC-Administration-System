@@ -15,7 +15,24 @@ export const OCCUPATIONS = ['student', 'university', 'civil_servant', 'contract_
 export const MARITAL = ['single', 'married'];
 export const SECTORS = ['public', 'private']; // រដ្ឋ / ឯកជន
 export const ENGAGEMENTS = ['agreement', 'volunteer']; // កិច្ចព្រមព្រៀង / ស្ម័គ្រចិត្ត
+export const SHIFTS = ['morning', 'evening', 'full_time']; // ព្រឹក / ល្ងាច / ពេញម៉ោង
+export const CLASS_DAYS = ['weekday', 'weekend']; // ចន្ទ-សុក្រ / សៅរ៍-អាទិត្យ
 export const LIST_SHEETS = ['main', 'records', 'students', 'university', 'civil', 'bank', 'foreign']; // the official lists' sheets
+
+/**
+ * The shift as the forms tick it, also from words written before it was a choice ("ព្រឹក", "ព្រឹក.ល្ងាច", "Morning").
+ * Same rule as migration 027.
+ */
+export function shiftOf(v) {
+  if (typeof v !== 'string' || SHIFTS.includes(v)) return v;
+  const t = v.replace(/[\s\u200b]+/g, '').toLowerCase();
+  const am = /ព្រឹក|morning/.test(t); const pm = /ល្ងាច|រសៀល|យប់|evening|afternoon|night/.test(t);
+  if ((am && pm) || /ពេញ|full/.test(t)) return 'full_time';
+  return am ? 'morning' : pm ? 'evening' : v;
+}
+/** Class days and shift from one note as the official lists had it ("ព្រឹក" or "សៅរ៍-អាទិត្យ"), for the sample data. */
+export const studyTime = (note) => (/សៅរ៍|អាទិត្យ/.test(note) ? { class_days: 'weekend', shift: 'full_time' } : { class_days: 'weekday', shift: shiftOf(note) });
+const shift = () => z.preprocess(shiftOf, z.union([z.literal(''), z.null(), z.enum(SHIFTS)], { message: 'Choose morning, evening or full time' }).optional().transform((v) => v || null));
 
 export const place = z.strictObject({
   house: optStr(30), street: optStr(60), village: optStr(80), commune: optStr(80), district: optStr(80), province: optStr(80),
@@ -47,12 +64,13 @@ export const profileSchema = z.strictObject({
   education_level: optStr(120),
   foreign_language: optStr(80), language_level: choice(LANGUAGE_LEVELS),
   occupation: choice(OCCUPATIONS),
-  // Class (ក្រុម), shift (វេនសិក្សា) and public / private, generation (ជំនាន់), office / department / general department:
-  // the columns of the official lists of students, university students and civil servants.
+  // The 2027 records and the official lists of students, university students and civil servants: class (ក្រុម), shift
+  // (វេនសិក្សា), class days (ចន្ទ-សុក្រ / សៅរ៍-អាទិត្យ), generation (ជំនាន់), office and general department. Public / private and
+  // department are on the lists only; unit (អង្គភាព) is on the 2026 records, which print the office when it is empty.
   school: z.strictObject({ grade: optStr(20), name: optStr(160), academic_year: optStr(20), province: optStr(80),
-    class_name: optStr(20), shift: optStr(40), sector: choice(SECTORS) }).optional(),
+    class_name: optStr(20), shift: shift(), sector: choice(SECTORS) }).optional(),
   university: z.strictObject({ year: optStr(20), major: optStr(120), name: optStr(160), academic_year: optStr(20), province: optStr(80),
-    generation: optStr(20), shift: optStr(40), sector: choice(SECTORS) }).optional(),
+    generation: optStr(20), class_days: choice(CLASS_DAYS), shift: shift(), sector: choice(SECTORS) }).optional(),
   work: z.strictObject({ position: optStr(120), unit: optStr(160), ministry: optStr(160), province: optStr(80),
     office: optStr(160), department: optStr(160), general_department: optStr(160) }).optional(),
   marital_status: choice(MARITAL),
@@ -60,6 +78,8 @@ export const profileSchema = z.strictObject({
   national_championship: z.strictObject({ year: year(), discipline: optStr(120), venue: optStr(120), rank: optStr(60) }).optional(),
   sea_participated: choice(['yes', 'no']),
   sea_games: z.array(z.strictObject({ edition: optStr(20), year: year(), country: optStr(80), result: optStr(80) })).max(3, 'The form has room for 3').optional(),
+  para_participated: choice(['yes', 'no']), // ASEAN Para Games (para teams)
+  para_games: z.array(z.strictObject({ edition: optStr(20), year: year(), country: optStr(80), result: optStr(80) })).max(3, 'The form has room for 3').optional(),
   intl_participated: choice(['yes', 'no']),
   // Official lists: a record (athletes with one go on the record holders' list), how a foreign coach is engaged,
   // and the ACLEDA account in riel. The account is stored encrypted and shown only to people who may edit the record.

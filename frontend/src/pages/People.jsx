@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Users, Dumbbell, Plus, Pencil, Archive, ArchiveRestore, CheckCircle2, Trash2, Camera, ArrowLeft, History, FileBadge, Power, X, Award, Medal, CalendarDays, XCircle, Paperclip, Upload, Eye, GraduationCap, Trophy, FileText, Printer, ClipboardList, UserRound, AlertTriangle, QrCode, RefreshCw } from 'lucide-react';
+import { Users, Dumbbell, Plus, Pencil, Archive, ArchiveRestore, CheckCircle2, Trash2, Camera, ArrowLeft, History, FileBadge, Power, X, Award, Medal, CalendarDays, XCircle, Paperclip, Upload, Eye, GraduationCap, Trophy, FileText, Printer, ClipboardList, UserRound, AlertTriangle, QrCode, RefreshCw, Info } from 'lucide-react';
 import { api, openPdf } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
-import { useI18n, GENDER, STATUS, DOC_TYPE, LEVEL, PERSON_ROLE, VERIFICATION, MEDAL, MEDAL_STATUS, JOB_TITLE, FEDERATION_PAGES, TEAM, FORM_DOC, TEAM_PROGRAMME } from '../lib/i18n.jsx';
+import { useI18n, GENDER, STATUS, DOC_TYPE, LEVEL, PERSON_ROLE, VERIFICATION, MEDAL, MEDAL_STATUS, JOB_TITLE, FEDERATION_PAGES, FORM_DOC, TEAM_PROGRAMME } from '../lib/i18n.jsx';
 import { useFetch, useList, useOptions } from '../lib/hooks.js';
 import { fmtDate, fmtDateTime, fmtSize } from '../lib/format.js';
 import { DataTable, PageHeader, Panel, Pill, ExportButtons, FilterSelect, Avatar, Loading, ErrorState, useFeedback, EmptyState, Modal, Spinner } from '../components/ui.jsx';
@@ -109,6 +109,7 @@ export function PersonDetail({ base }) {
   const [sp, setSp] = useSearchParams();
   const p = useFetch(`/${base}/${id}`);
   const history = useFetch(`/${base}/${id}/history`);
+  const [teamsChanged, setTeamsChanged] = useState(0); // the printable forms follow the person's teams
   const [photoKey, setPhotoKey] = useState(0);
   // Older links used ?edit=1: send them to the edit page.
   useEffect(() => { if (sp.get('edit') === '1') { sp.delete('edit'); setSp(sp, { replace: true }); nav(`/${base}/${id}/edit`); } }, [sp, setSp, nav, base, id]);
@@ -231,9 +232,9 @@ export function PersonDetail({ base }) {
               </dl>
             </Panel>
             <div>
-              {base !== 'officials' && <PrintForms base={base} person={r} canEdit={canEdit} />}
+              {base !== 'officials' && <PrintForms key={`forms-${teamsChanged}`} base={base} person={r} canEdit={canEdit} />}
               {fed && <FederationPanels r={r} id={id} canEdit={!archived && can('officials.edit')} onChange={reload} />}
-              <TeamsPanel base={base} id={id} canEdit={canEdit} onChange={history.reload} />
+              <TeamsPanel base={base} id={id} canEdit={canEdit} onChange={() => { history.reload(); setTeamsChanged((n) => n + 1); }} />
               {can('cards.view') && (base !== 'officials' || ['inspector', 'manager'].includes(r.role)) && <CardCodePanel base={base} id={id} canManage={!archived && can('cards.manage')} onChange={history.reload} />}
               {can('events.view') && <EventsPanel base={base} id={id} canEdit={canEdit} onChange={history.reload} />}
               <Panel title={L('ប្រវត្តិ', 'History')} icon={History} className="mt" bodyClass="">
@@ -272,11 +273,11 @@ function PrintForms({ base, person, canEdit }) {
   const { L } = useI18n();
   const fb = useFeedback();
   const forms = useFetch(`/${base}/${person.id}/forms`);
-  // The person's level decides the team: senior (ឈុតធំ) prints the national team's forms, development (ថ្នាល) the development
-  // team's. The other team cannot be chosen. Someone with no level yet may print either.
-  const fixedTeam = person.level === 'senior' ? 'national' : person.level === 'development' ? 'development' : null;
-  const [picked, setTeam] = useState('national');
-  const team = fixedTeam || picked;
+  // The server says whose forms the person prints: a para team they are on, and the team of their level (senior → national
+  // team, development → development team; both when there is no level yet). The other teams' forms cannot be printed.
+  const teams = forms.data?.teams || [];
+  const [picked, setTeam] = useState(null);
+  const team = teams.includes(picked) ? picked : teams[0];
   const [busy, setBusy] = useState(null);
   const print = async (f) => {
     setBusy(f.id);
@@ -289,21 +290,17 @@ function PrintForms({ base, person, canEdit }) {
       }
     } catch (err) { fb.error(err, L('មិនអាចបង្កើតឯកសារបានទេ', 'The document could not be produced')); } finally { setBusy(null); }
   };
-  const filled = Object.keys(person.profile || {}).length;
   const missing = forms.data?.missing || [];
+  const open = forms.data?.open || [];
   return (
     <Panel title={L('ទម្រង់សម្រាប់បោះពុម្ព', 'Printable forms')} icon={Printer}
       actions={canEdit && <Link className="nstc-btn nstc-btn--sm" to={`/${base}/${person.id}/record`}><ClipboardList />{L('បំពេញព័ត៌មាន', 'Fill in details')}</Link>}>
       {forms.loading && !forms.data ? <Loading /> : forms.error ? <ErrorState error={forms.error} onRetry={forms.reload} /> : (
         <div className="printforms">
           <div className="seg" role="group" aria-label={L('ក្រុម', 'Team')}>
-            {Object.entries(TEAM).map(([k, v]) => <button key={k} type="button" className={team === k ? 'is-on' : ''} aria-pressed={team === k}
-              disabled={Boolean(fixedTeam) && k !== fixedTeam} title={fixedTeam && k !== fixedTeam ? L('មិនអាចជ្រើសបានទេ៖ ក្រុមកំណត់តាមកម្រិតរបស់សមាជិក', 'Not available: the team follows the member’s level') : undefined}
-              onClick={() => setTeam(k)}>{L(...v)}</button>)}
+            {teams.map((k) => <button key={k} type="button" className={team === k ? 'is-on' : ''} aria-pressed={team === k} onClick={() => setTeam(k)}>{L(...TEAM_PROGRAMME[k])}</button>)}
           </div>
-          {fixedTeam && <p className="nstc-field__hint">{fixedTeam === 'national'
-            ? L('សមាជិកនេះជាកម្រិតឈុតធំ ដូច្នេះបោះពុម្ពបានតែទម្រង់ក្រុមជម្រើសជាតិប៉ុណ្ណោះ។ ដើម្បីប្ដូរ សូមកែ «កម្រិត» របស់សមាជិក។', 'This member is senior level, so only the national team’s forms can be printed. To change it, edit the member’s level.')
-            : L('សមាជិកនេះជាកម្រិតថ្នាល ដូច្នេះបោះពុម្ពបានតែទម្រង់ក្រុមកីឡាថ្នាលប៉ុណ្ណោះ។ ដើម្បីប្ដូរ សូមកែ «កម្រិត» របស់សមាជិក។', 'This member is development level, so only the development team’s forms can be printed. To change it, edit the member’s level.')}</p>}
+          <p className="nstc-field__hint">{L('ក្រុមកំណត់តាមកម្រិត (ឈុតធំ ឬថ្នាល) និងក្រុមជនពិការដែលសមាជិកបានចុះឈ្មោះក្នុងរដូវកាលបច្ចុប្បន្ន។', 'The team follows the member’s level (senior or development) and the para team they are registered to this season.')}</p>
           {missing.length > 0 && (
             <div className="form-error printforms__missing" role="status">
               <strong>{L('មិនទាន់អាចបោះពុម្ពបានទេ៖ សូមបំពេញព័ត៌មានចាំបាច់ (*) ដែលប្រើក្នុងបញ្ជីរាយនាមផ្លូវការជាមុនសិន', 'Not ready to print: first fill in the required details (*) used in the official lists')}</strong>
@@ -328,9 +325,16 @@ function PrintForms({ base, person, canEdit }) {
               );
             })}
           </div>
-          {!missing.length && <p className="nstc-field__hint">{filled
-            ? L('ព័ត៌មានរបស់សមាជិកត្រូវបានបំពេញលើទម្រង់ដោយស្វ័យប្រវត្តិ។ ចំណុចដែលមិនទាន់បំពេញ នឹងទុកចន្លោះសម្រាប់សរសេរដោយដៃ។', 'The member’s details are printed on the form. Anything not entered yet stays blank, to be written by hand.')
-            : L('មានតែព័ត៌មានចុះឈ្មោះប៉ុណ្ណោះដែលនឹងបោះពុម្ព។ ចុច «បំពេញព័ត៌មាន» ដើម្បីបន្ថែមឪពុកម្ដាយ អាសយដ្ឋាន ទំហំ និងប្រវត្តិប្រកួត។', 'Only the registration details will be printed so far. Use “Fill in details” to add parents, address, sizes and competition history.')}</p>}
+          {!missing.length && open.length > 0 && (
+            <div className="callout printforms__open" role="status">
+              <Info aria-hidden="true" />
+              <div>
+                <strong>{L('អាចបោះពុម្ពបានហើយ ប៉ុន្តែចំណុចទាំងនេះនៅមិនទាន់បំពេញ ហើយនឹងទុកចន្លោះលើទម្រង់៖', 'Ready to print, but these parts are not filled in yet and will stay blank on the forms:')}</strong>
+                <ul>{open.map((m) => <li key={m.key}>{L(m.km, m.en)}</li>)}</ul>
+              </div>
+            </div>
+          )}
+          {!missing.length && !open.length && <p className="nstc-field__hint">{L('ព័ត៌មានរបស់សមាជិកបំពេញគ្រប់ហើយ។ ហត្ថលេខា និងស្នាមមេដៃ ធ្វើដោយដៃជានិច្ច។', 'All of the member’s details are filled in. Signatures and thumbprints are always added by hand.')}</p>}
         </div>
       )}
     </Panel>

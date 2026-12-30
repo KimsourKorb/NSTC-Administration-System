@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FileText, Upload, Eye, ScanSearch, Trash2, Save, Info } from 'lucide-react';
 import { api, openPdf } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
-import { useI18n, TEAM, FORM_DOC, FORM_GROUP } from '../lib/i18n.jsx';
+import { useI18n, TEAM_PROGRAMME as TEAM, FORM_DOC, FORM_GROUP } from '../lib/i18n.jsx';
 import { useFetch } from '../lib/hooks.js';
 import { fmtDate, fmtSize } from '../lib/format.js';
 import { PageHeader, Panel, Pill, Loading, ErrorState, Spinner, useFeedback } from '../components/ui.jsx';
@@ -67,7 +67,10 @@ export default function FormTemplates() {
           `Page ${res.unrecognised.map((u) => u.page).join(', ')} did not match any standard form and was not saved.`) }, L('ទំព័រខ្លះមិនបានទទួល', 'Some pages were skipped'));
       }
       list.reload();
-    } catch (err) { fb.error(err, L('មិនអាចទទួលឯកសារនេះបានទេ', 'This file could not be accepted')); } finally { setUploading(null); }
+    } catch (err) {
+      const games = err.details?.games;
+      fb.error(games ? { message: games === 'para' ? L('ឯកសារនេះជារបស់ក្រុមជនពិការ (មានកីឡាអាស៊ានប៉ារ៉ាហ្គេម)។ សូមផ្ទុកឡើងក្រោម «ក្រុមយុវជនពិការ» ឬ «ក្រុមជម្រើសជាតិជនពិការ»។', err.message)
+        : L('ឯកសារនេះមិនមែនជារបស់ក្រុមជនពិការទេ (មានកីឡាស៊ីហ្គេម)។ សូមផ្ទុកឡើងក្រោម «ក្រុមកីឡាជម្រើសជាតិ» ឬ «ក្រុមកីឡាថ្នាល»។', err.message) } : err, L('មិនអាចទទួលឯកសារនេះបានទេ', 'This file could not be accepted')); } finally { setUploading(null); }
   };
   const open = async (key, url) => { setOpening(key); try { await openPdf(url); } catch (err) { fb.error(err); } finally { setOpening(null); } };
   const remove = async (s) => {

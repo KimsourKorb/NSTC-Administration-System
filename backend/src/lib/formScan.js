@@ -1,7 +1,8 @@
 // Reads an uploaded form (PDF) and finds where it can be filled in:
-//   - blanks:  runs of leader dots ("..........") — position, width and text size
+//   - blanks:  runs of leader dots ("..........") — position, width and text size; more: true when text follows on the line
 //   - boxes:   small tick boxes
 //   - photo:   the photo frame near the top right
+//   - games:   'sea' or 'para' when the page names the SEA Games or the ASEAN Para Games (tells a para team's record apart)
 // Coordinates are PDF points with the origin at the bottom-left of the page.
 // The Khmer text of Word-exported PDFs cannot be read back reliably, so forms are recognised by this structure, not by their wording.
 import { createRequire } from 'node:module';
@@ -21,6 +22,8 @@ async function scanPage(pdfjs, page) {
   const view = page.view; // [x0, y0, x1, y1]
   const ops = await page.getOperatorList();
   const dots = []; // { x0, x1, y, size }
+  const ink = [];  // everything else that is written: { x, y } of the middle of each letter
+  let latin = '';
   const rects = [];
   let ctm = IDENTITY; const stack = [];
   let t = null; // text state
@@ -41,7 +44,11 @@ async function scanPage(pdfjs, page) {
         const [x1] = apply(m, t.x + adv, t.y + text.rise);
         const size = Math.abs(text.size * Math.hypot(m[2], m[3]));
         if (run) { run.x1 = x1; run.n += 1; } else run = { x0, x1, y: y0, size, n: 1 };
-      } else flush();
+      } else {
+        flush();
+        if (/^[A-Za-z]+$/.test(g.unicode || '')) latin += g.unicode;
+        if (!g.isSpace && (g.unicode || '').trim()) { const [x, y] = apply(mul(ctm, t.tm), t.x + adv / 2, t.y + text.rise); ink.push({ x, y }); }
+      }
       t.x += adv;
     }
     flush();
@@ -86,24 +93,29 @@ async function scanPage(pdfjs, page) {
 
   // Join dot runs that continue across text chunks on the same line.
   dots.sort((p, q) => (Math.abs(p.y - q.y) > 2 ? q.y - p.y : p.x0 - q.x0));
+  // Word sometimes writes one dotted line as two pieces that overlap a little or leave a small gap: they are still one
+  // blank when nothing is written between them.
   const blanks = [];
+  const between = (from, to, y) => ink.some((c) => Math.abs(c.y - y) <= 5 && c.x > from && c.x < to);
   for (const d of dots) {
     const last = blanks[blanks.length - 1];
-    if (last && Math.abs(last.y - d.y) <= 2 && d.x0 - (last.x + last.w) < 2.5 && d.x0 - (last.x + last.w) > -1.5) {
+    const gap = last ? d.x0 - (last.x + last.w) : 0;
+    if (last && Math.abs(last.y - d.y) <= 2 && ((gap < 2.5 && gap > -1.5) || (gap > -10 && gap < 10 && !between(last.x + last.w - 1, d.x0 + 1, d.y)))) {
       last.w = Math.max(last.w, d.x1 - last.x); last.n += d.n; continue;
     }
     blanks.push({ x: d.x0, y: d.y, w: d.x1 - d.x0, size: d.size, n: d.n });
   }
   // A blank is a run of at least MIN_DOTS dots; shorter ones are ordinary full stops.
-  const runs = blanks.filter((b) => b.n >= MIN_DOTS).map(({ n, ...b }) => b);
+  const runs = blanks.filter((b) => b.n >= MIN_DOTS).map(({ n, ...b }) => (between(b.x + b.w + 1, Infinity, b.y) ? { ...b, more: true } : b));
   const uniq = (list, tol) => list.filter((r, i) => !list.slice(0, i).some((o) => Math.abs(o.x - r.x) < tol && Math.abs(o.y - r.y) < tol && Math.abs(o.w - r.w) < tol * 2 && Math.abs(o.h - r.h) < tol * 2));
   const boxes = uniq(rects.filter((r) => r.w >= 10 && r.w <= 34 && r.h >= 7 && r.h <= 20), 3)
     .sort((p, q) => (Math.abs(p.y - q.y) > 6 ? q.y - p.y : p.x - q.x));
   const height = view[3] - view[1];
   const photo = rects.filter((r) => r.w >= 36 && r.w <= 130 && r.h >= 40 && r.h <= 180 && r.y > height * 0.6 && r.x > (view[2] - view[0]) * 0.5)
     .sort((p, q) => q.w * q.h - p.w * p.h)[0] || null;
-  const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 100) / 100]));
-  return { width: view[2] - view[0], height, blanks: runs.map(round), boxes: boxes.map(round), photo: photo && round(photo) };
+  const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v * 100) / 100 : v]));
+  const games = /ASEANPARA/i.test(latin) ? 'para' : /SEAGames/i.test(latin) ? 'sea' : null;
+  return { width: view[2] - view[0], height, blanks: runs.map(round), boxes: boxes.map(round), photo: photo && round(photo), ...(games ? { games } : {}) };
 }
 
 /** Scan every page of a PDF. Throws when the file cannot be read as a PDF. */

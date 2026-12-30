@@ -43,7 +43,7 @@ if (process.env.NODE_ENV === 'production' && process.env.ALLOW_TEST_DATA !== 'ye
   process.exit(1);
 }
 const { pool, withTx } = await import('../src/db/pool.js');
-const { profileSchema, sealProfile } = await import('../src/lib/profile.js');
+const { profileSchema, sealProfile, shiftOf, studyTime } = await import('../src/lib/profile.js');
 const { detailsOf } = await import('../src/lib/submissionForm.js');
 const { setPassword } = await import('../src/lib/password.js');
 const { saveFile, removeFile } = await import('../src/lib/storage.js');
@@ -233,9 +233,9 @@ function profileFields(p, i) {
     international: national ? [{ competition: 'ការប្រកួតគុនខ្មែរអន្តរជាតិ (សាកល្បង)', year: 2025, country: 'កម្ពុជា', result: x.rank === 'ជើងឯក' ? 'លេខ ១' : 'លេខ ៣' }] : undefined,
     record: x.record, bank_account: p.bankAccount,
   };
-  if (x.school) { const [name, province, grade, class_name, shift, sector] = x.school; Object.assign(f, { occupation: 'student', school: { name, province, grade, class_name, shift, academic_year: SCHOOL_YEAR, sector } }); }
-  if (x.university) { const [name, major, year, generation, shift, sector] = x.university; Object.assign(f, { occupation: 'university', university: { name, major, year, generation, shift, academic_year: SCHOOL_YEAR, sector, province: PP } }); }
-  if (x.work) { const [position, office, department, general_department, ministry] = x.work; Object.assign(f, { occupation: x.contract ? 'contract_officer' : 'civil_servant', work: { position, unit: office, office, department, general_department, ministry, province: PP } }); }
+  if (x.school) { const [name, province, grade, class_name, shift, sector] = x.school; Object.assign(f, { occupation: 'student', school: { name, province, grade, class_name, shift: shiftOf(shift), academic_year: SCHOOL_YEAR, sector } }); }
+  if (x.university) { const [name, major, year, generation, shift, sector] = x.university; Object.assign(f, { occupation: 'university', university: { name, major, year, generation, ...studyTime(shift), academic_year: SCHOOL_YEAR, sector, province: PP } }); }
+  if (x.work) { const [position, office, department, general_department, ministry] = x.work; Object.assign(f, { occupation: x.contract ? 'contract_officer' : 'civil_servant', work: { position, office, department, general_department, ministry, province: PP } }); }
   if (x.occupation) f.occupation = x.occupation;
   return f;
 }
@@ -296,6 +296,14 @@ if (OWN) {
     });
     if (n) console.log(`Added the pre-competition phase (ដំណាក់កាលត្រៀមប្រកួត) to the test results of ${n} athletes.`);
   } else if (!hasPreCompetition) console.log('Note: the results of the pre-competition phase are left out until the server is updated (docker compose build, then up -d). Run this again afterwards.');
+  // University students added before the 2027 forms get their class days and shift now.
+  const gaps = await pool.query(`SELECT id, national_id, profile -> 'university' AS university FROM athletes WHERE id = ANY($1) AND profile ->> 'occupation' = 'university'
+    AND (profile #>> '{university,class_days}' IS NULL OR profile #>> '{university,shift}' IS NULL)`, [mine.map((x) => x.id)]);
+  for (const x of gaps.rows) {
+    const uni = OWN_ATHLETES.find((_, i) => fakeId(OWN_FROM + i) === x.national_id)?.[9].university;
+    if (uni) await pool.query("UPDATE athletes SET profile = jsonb_set(profile, '{university}', $2::jsonb) WHERE id = $1", [x.id, JSON.stringify({ ...studyTime(uni[4]), ...x.university })]);
+  }
+  if (gaps.rows.length) console.log(`Added the class days and shift of ${gaps.rows.length} university students.`);
   if (!toAdd.length) { console.log('The ten athletes are already there; nobody was added.'); await pool.end(); process.exit(0); }
 } else {
   if (process.argv.includes('--remove')) { await remove(); await pool.end(); process.exit(0); }

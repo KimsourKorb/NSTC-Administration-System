@@ -1,7 +1,7 @@
 // Fills the official forms (contract, individual record) with a person's details.
 //
 // A form is recognised by its structure: the number of blanks (dotted lines) and tick boxes found by formScan.
-// Each form type lists what goes into its blanks, in reading order. The uploaded PDF itself is kept untouched:
+// Each layout lists what goes into its blanks, in reading order; a form type can have several (2026, 2027…). The uploaded PDF itself is kept untouched:
 // the values are drawn on a transparent layer (pdfkit, which shapes Khmer correctly) and stamped on top (pdf-lib).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,8 +30,14 @@ const BLOOD = ['blood_A', 'blood_B', 'blood_AB', 'blood_O'];
 const LANG = ['lang_none', 'lang_weak', 'lang_fair', 'lang_good', 'lang_excellent'];
 const OCC = ['occ_student', 'occ_university', 'occ_civil_servant', 'occ_contract_officer', 'occ_private', 'occ_none'];
 const MARITAL = ['marital_single', 'marital_married'];
+// 2027 forms: the student, university and civil servant lines ask for more, with tick boxes for the shift and class days.
+const OCCUPATION_2027 = ['school_class', 'school_year', 'school_name', 'school_province',
+  'uni_year', 'uni_generation', 'uni_major', 'uni_academic_year', 'uni_name', 'uni_province',
+  'work_position', 'work_office', 'work_general_department', 'work_ministry', 'work_province'];
+const shifts = (p) => ['morning', 'evening', 'full_time'].map((s) => `${p}_${s}`);
+const STUDY_2027 = [...shifts('school'), 'uni_weekday', 'uni_weekend', ...shifts('uni')];
 
-/** Form types, keyed "<doc_kind>:<person_group>". `fields` and `checks` follow the reading order of the form. */
+/** Form types, keyed "<doc_kind>:<person_group>", with the layout of the 2026 forms. `fields` and `checks` follow the reading order of the form. */
 export const FORMS = {
   'contract:athlete': { pages: 1, checks: [],
     fields: [...IDENTITY, 'birth_place', 'current_job', ...place('addr'), 'sport', 'father_name', 'father_job', 'mother_name', 'mother_job', 'phone', 'email', ...PERIOD] },
@@ -50,12 +56,43 @@ export const FORMS = {
 };
 export const FORM_KEYS = Object.keys(FORMS);
 
+const RESULTS_ATHLETE = ['nat_year', 'nat_discipline', 'nat_venue', 'nat_rank', ...SEA, ...rows(3, ['intl#_competition', 'intl#_country', 'intl#_result'])];
+const RESULTS_COACH = ['nat_year', 'nat_venue', 'nat_rank', ...SEA, ...rows(3, ['intl#_competition', 'intl#_year', 'intl#_country', 'intl#_result'])];
+const CONTACT = [...PAPERS, ...place('addr'), 'phone', 'email'];
+const recordCoach2027 = (beforeCerts) => [...IDENTITY, ...place('bp'), ...SIZES, 'sport', 'discipline', 'started_year', 'club', 'national_year',
+  ...beforeCerts, ...rows(3, ['cert#_name', 'cert#_year', 'cert#_issuer']), 'education', 'language', ...OCCUPATION_2027, ...CONTACT, ...RESULTS_COACH];
+/**
+ * Every layout the system knows, told apart by the number of blanks and tick boxes. The contracts of 2027 have the same
+ * blanks as those of 2026. On the para teams' records the "sea" rows are the ASEAN Para Games (see buildValues).
+ */
+export const LAYOUTS = [
+  ...FORM_KEYS.map((key) => ({ key, ...FORMS[key] })),
+  { key: 'record:athlete', pages: 2,
+    fields: [...IDENTITY, ...place('bp'), ...SIZES, 'sport', 'discipline', 'best_result', 'best_discipline', 'best_competition', 'best_venue',
+      'started_year', 'club', 'national_year', 'education', 'language', ...OCCUPATION_2027, ...CONTACT, ...RESULTS_ATHLETE],
+    checks: [...BLOOD, ...LANG, ...OCC, ...STUDY_2027, ...MARITAL, 'sea_yes', 'sea_no', 'intl_yes', 'intl_no'] },
+  // The development team's coach record has leader dots in front of the "has a certificate" boxes, the para team's has none.
+  ...[[SKIP], []].map((beforeCerts) => ({ key: 'record:coach', pages: 2, fields: recordCoach2027(beforeCerts),
+    checks: [...BLOOD, 'cert_yes', 'cert_no', ...LANG, ...OCC, ...STUDY_2027, ...MARITAL, 'sea_yes', 'sea_no', 'intl_yes', 'intl_no'] })),
+];
+/** The layout of a scanned form: the one of its type with as many blanks and tick boxes. */
+const matches = (def, pages) => pages.length === def.pages && pages.reduce((n, p) => n + p.blanks.length, 0) === def.fields.length
+  && pages.reduce((n, p) => n + p.boxes.length, 0) === def.checks.length;
+export function layoutOf(formKey, pages) {
+  const def = LAYOUTS.find((d) => d.key === formKey && matches(d, pages));
+  if (!def) throw new Error(`No layout for ${formKey}`);
+  return def;
+}
+
+/** The para teams: their record asks for the ASEAN Para Games where the others ask for the SEA Games. */
+export const PARA_TEAMS = ['youth_para', 'national_para'];
+
 /* ---------- recognising an upload ---------- */
 
 /**
  * Split an uploaded PDF into the forms it contains. One file may hold a single form or several in a row
  * (the Centre keeps the four forms of a team in one document).
- * Returns { forms: [{ key, pages: [from, to], bytes, layout }], unrecognised: [{ page, blanks, boxes }] }.
+ * Returns { forms: [{ key, pages: [from, to], bytes, layout, games }], unrecognised: [{ page, blanks, boxes }] }.
  */
 export async function recogniseForms(buffer) {
   let scanned;
@@ -64,20 +101,15 @@ export async function recogniseForms(buffer) {
   const forms = []; const unrecognised = [];
   let i = 0;
   while (i < scanned.length) {
-    let hit = null;
-    for (const key of FORM_KEYS) {
-      const def = FORMS[key];
-      const span = scanned.slice(i, i + def.pages);
-      if (span.length !== def.pages) continue;
-      const blanks = span.reduce((n, p) => n + p.blanks.length, 0); const boxes = span.reduce((n, p) => n + p.boxes.length, 0);
-      if (blanks === def.fields.length && boxes === def.checks.length) { hit = { key, len: def.pages }; break; }
-    }
+    const def = LAYOUTS.find((d) => matches(d, scanned.slice(i, i + d.pages)));
+    const hit = def && { key: def.key, len: def.pages };
     if (!hit) { unrecognised.push({ page: i + 1, blanks: scanned[i].blanks.length, boxes: scanned[i].boxes.length }); i += 1; continue; }
     const part = await PdfLib.create();
     const idx = Array.from({ length: hit.len }, (_, k) => i + k);
     (await part.copyPages(src, idx)).forEach((p) => part.addPage(p));
     const bytes = Buffer.from(await part.save());
-    forms.push({ key: hit.key, pages: [i + 1, i + hit.len], bytes, layout: await scanPdf(bytes) });
+    const layout = await scanPdf(bytes);
+    forms.push({ key: hit.key, pages: [i + 1, i + hit.len], bytes, layout, games: layout.find((p) => p.games)?.games ?? null });
     i += hit.len;
   }
   return { forms, unrecognised };
@@ -92,6 +124,9 @@ const parts = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(iso || '') ? iso.slice(0, 10).
 export const longDate = (iso) => { const p = parts(iso); return p ? `${kh(String(p[2]).padStart(2, '0'))} ${MONTHS[p[1] - 1]} ${kh(p[0])}` : ''; };
 const shortDate = (iso) => { const p = parts(iso); return p ? kh(`${String(p[2]).padStart(2, '0')}/${String(p[1]).padStart(2, '0')}/${p[0]}`) : ''; };
 const OCC_LABEL = { student: 'សិស្ស', university: 'និស្សិត', civil_servant: 'មន្ត្រីរាជការ', contract_officer: 'មន្ត្រីជាប់កិច្ចសន្យា', private: 'ការងារឯកជន', none: 'គ្មានការងារ' };
+
+/** Grade and class as the 2027 form asks for them, "11A" (a grade already written with its class stays as it is). */
+const classOf = (sc) => { const g = String(sc.grade || '').trim(); const c = String(sc.class_name || '').trim(); return g && c && !g.toUpperCase().endsWith(c.toUpperCase()) ? `${g}${c}` : g || c; };
 
 function nationalityName(code) {
   if (!code) return '';
@@ -113,7 +148,7 @@ export function periodLength(startIso, endIso) {
 }
 
 /**
- * person: a row of athletes / coaches (with sport_name_km, profile…); template: { period_start, period_end };
+ * person: a row of athletes / coaches (with sport_name_km, profile…); template: { team, period_start, period_end };
  * extra: { passport: { doc_number, expiry_date } | null }.
  */
 export function buildValues(person, template = {}, extra = {}) {
@@ -159,18 +194,21 @@ export function buildValues(person, template = {}, extra = {}) {
   put('language', f.foreign_language); if (f.language_level) checks.add(`lang_${f.language_level}`);
   if (f.occupation) checks.add(`occ_${f.occupation}`);
   const sc = f.school || {}; const un = f.university || {}; const wk = f.work || {};
-  put('school_grade', sc.grade); put('school_name', sc.name); put('school_year', sc.academic_year); put('school_province', sc.province);
+  put('school_grade', sc.grade); put('school_class', classOf(sc)); put('school_name', sc.name); put('school_year', sc.academic_year); put('school_province', sc.province);
   put('uni_year', un.year); put('uni_major', un.major); put('uni_name', un.name); put('uni_academic_year', un.academic_year); put('uni_province', un.province);
-  put('work_position', wk.position); put('work_unit', wk.unit); put('work_ministry', wk.ministry); put('work_province', wk.province);
+  put('uni_generation', un.generation);
+  if (sc.shift) checks.add(`school_${sc.shift}`); if (un.shift) checks.add(`uni_${un.shift}`); if (un.class_days) checks.add(`uni_${un.class_days}`);
+  put('work_position', wk.position); put('work_unit', wk.unit || wk.office); put('work_office', wk.office || wk.unit); put('work_general_department', wk.general_department); put('work_ministry', wk.ministry); put('work_province', wk.province);
   if (f.marital_status) checks.add(`marital_${f.marital_status}`);
   put('id_no', f.id_card_no || person.national_id); put('id_expiry', shortDate(f.id_card_expiry));
   put('passport_no', f.passport_no || extra.passport?.doc_number); put('passport_expiry', shortDate(f.passport_expiry || (!f.passport_no && extra.passport?.expiry_date) || ''));
   const nat = f.national_championship || {};
   put('nat_year', nat.year != null ? kh(nat.year) : ''); put('nat_discipline', nat.discipline); put('nat_venue', nat.venue); put('nat_rank', nat.rank);
-  const sea = f.sea_games || []; const intl = f.international || [];
+  const para = PARA_TEAMS.includes(template.team);
+  const sea = (para ? f.para_games : f.sea_games) || []; const intl = f.international || [];
   sea.slice(0, 3).forEach((r, i) => { put(`sea${i}_edition`, r.edition); put(`sea${i}_year`, r.year != null ? kh(r.year) : ''); put(`sea${i}_country`, r.country); put(`sea${i}_result`, r.result); });
   intl.slice(0, 3).forEach((r, i) => { put(`intl${i}_competition`, r.competition); put(`intl${i}_year`, r.year != null ? kh(r.year) : ''); put(`intl${i}_country`, r.country); put(`intl${i}_result`, r.result); });
-  yesNo(f.sea_participated, sea, 'sea'); yesNo(f.intl_participated, intl, 'intl');
+  yesNo(para ? f.para_participated : f.sea_participated, sea, 'sea'); yesNo(f.intl_participated, intl, 'intl');
   return { text: t, checks };
 }
 
@@ -184,14 +222,53 @@ const LABELS = {
   school_year: 'ឆ្នាំសិក្សា', school_province: 'ខេត្ត', uni_year: 'ឆ្នាំទី', uni_major: 'ឯកទេស', uni_name: 'សាកលវិទ្យាល័យ', uni_academic_year: 'ឆ្នាំសិក្សា', uni_province: 'ខេត្ត',
   work_position: 'តួនាទី', work_unit: 'អង្គភាព', work_ministry: 'ក្រសួង', work_province: 'ខេត្ត', id_no: 'លេខអត្តសញ្ញាណ', id_expiry: 'សុពលភាព', passport_no: 'លេខលិខិតឆ្លងដែន',
   passport_expiry: 'សុពលភាព', nat_year: 'ឆ្នាំ', nat_discipline: 'វិញ្ញាសា', nat_venue: 'ទីកន្លែង', nat_rank: 'ចំណាត់ថ្នាក់',
+  school_class: 'ថ្នាក់', uni_generation: 'ជំនាន់', work_office: 'ការិយាល័យ', work_general_department: 'អគ្គនាយកដ្ឋាន',
   edition: 'លើកទី', year: 'ឆ្នាំ', country: 'ប្រទេស', result: 'ចំណាត់ថ្នាក់', competition: 'ការប្រកួត', name: 'សញ្ញាបត្រ', issuer: 'ផ្ដល់ដោយ',
 };
 const labelOf = (key) => LABELS[key] || LABELS[key.replace(/^(bp|addr|sea\d|intl\d|cert\d)_/, '')] || key;
 
 /** Values for the layout check: every blank shows its own name and every box is ticked. */
-export function previewValues(formKey) {
-  const def = FORMS[formKey];
+export function previewValues(formKey, layout) {
+  const def = layoutOf(formKey, layout);
   return { text: Object.fromEntries(def.fields.filter(Boolean).map((k) => [k, labelOf(k)])), checks: new Set(def.checks) };
+}
+
+/* ---------- what will stay blank ---------- */
+
+const filledIn = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+/**
+ * The parts of the forms that are not filled in yet and will stay blank for handwriting, as [{ key, km, en }].
+ * Only what applies to the person is listed (a school student has no university); the required details are not repeated
+ * here (lib/requiredDetails.js), nor what many people simply do not have (house number, street, e-mail, passport).
+ * @param {any} person @param {{ kind: string, para?: boolean }} opts
+ */
+export function openDetails(person, { kind, para = false }) {
+  const f = person.profile || {}; const athlete = kind === 'athlete';
+  const all = (o, keys) => keys.every((k) => filledIn(o?.[k]));
+  const list = [];
+  const need = (ok, key, km, en) => { if (!ok) list.push({ key, km, en }); };
+  const taken = (flag, rows) => flag === 'no' || Boolean(rows?.some((r) => filledIn(r?.result))); // "yes" needs at least one entry
+  const PLACE = ['village', 'commune', 'district', 'province'];
+  need(person.photo_key, 'photo', 'រូបថត', 'Photo');
+  need(filledIn(f.ethnicity), 'ethnicity', 'ជនជាតិ', 'Ethnicity');
+  need(all(f.birth_place, PLACE), 'birth_place', 'ទីកន្លែងកំណើត', 'Place of birth');
+  need(all(f.address, PLACE), 'address', 'អាសយដ្ឋានបច្ចុប្បន្ន', 'Current address');
+  if (athlete) need(all(f, ['father_name', 'father_job', 'mother_name', 'mother_job']), 'parents', 'ឪពុកម្ដាយ', 'Parents');
+  need(filledIn(f.blood_group), 'blood_group', 'ក្រុមឈាម', 'Blood group');
+  need(all(f, ['weight_kg', 'pants_size']), 'sizes', 'ទម្ងន់ និងទំហំខោ', 'Weight and trouser size');
+  if (athlete) need(all(f.best_result, ['result', 'discipline', 'competition', 'venue']), 'best_result', 'ឯតទគ្គកម្មល្អបំផុតចុងក្រោយ', 'Latest best result');
+  need(all(f, ['started_year', 'club']), 'training', athlete ? 'ឆ្នាំចាប់ផ្ដើមហ្វឹកហាត់ និងក្លឹប' : 'ឆ្នាំចូលបង្ហាត់ និងក្លឹប', athlete ? 'Year training started and club' : 'Year coaching started and club');
+  if (!athlete) need(f.has_certificates === 'no' || f.certificates?.some((c) => filledIn(c?.name)), 'certificates', 'សញ្ញាបត្រគ្រូបង្វឹក', 'Coaching certificates');
+  need(filledIn(f.education_level) || filledIn(person.qualification), 'education', 'កម្រិតវប្បធម៌', 'Education level');
+  need(filledIn(f.language_level), 'language', 'ភាសាបរទេស', 'Foreign language');
+  if (f.occupation === 'civil_servant' || f.occupation === 'contract_officer') need(filledIn(f.work?.general_department), 'general_department', 'អគ្គនាយកដ្ឋាន', 'General department');
+  need(filledIn(f.marital_status), 'marital_status', 'ស្ថានភាពគ្រួសារ', 'Family status');
+  if (!person.nationality || person.nationality === 'KH') need(filledIn(f.id_card_expiry), 'id_card_expiry', 'សុពលភាពអត្តសញ្ញាណប័ណ្ណ', 'ID card valid until');
+  need(all(f.national_championship, ['year', 'venue', 'rank']), 'national_championship', 'ប្រកួតជើងឯកទូទាំងប្រទេសចុងក្រោយ', 'Latest national championship');
+  if (para) need(taken(f.para_participated, f.para_games), 'para_games', 'កីឡាអាស៊ានប៉ារ៉ាហ្គេម', 'ASEAN Para Games');
+  else need(taken(f.sea_participated, f.sea_games), 'sea_games', 'កីឡាស៊ីហ្គេម', 'SEA Games');
+  need(taken(f.intl_participated, f.international), 'international', 'ការប្រកួតអន្តរជាតិ', 'International competitions');
+  return list;
 }
 
 /* ---------- drawing ---------- */
@@ -211,11 +288,12 @@ const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('km'
 const KHMER_LETTER = /[\u1780-\u17DD\u19E0-\u19FF]/; // Khmer letters and signs (not Khmer digits ០-៩)
 /**
  * Places where a value may be split over two lines: at a space, or between two Khmer words (found with the ICU
- * dictionary). Numbers, dates and Latin words are never split.
+ * dictionary). Numbers, dates and Latin words are never split; a school year (2026-2027) may be split after its dash.
  */
 export function breakPoints(text) {
   const points = new Set();
   for (let i = 1; i < text.length; i += 1) if (text[i - 1] === ' ' && text[i] !== ' ') points.add(i);
+  const years = /^\s*\d{4}\s*[-–]\s*(?=\d{4}\s*$)/.exec(text); if (years) points.add(years[0].length);
   if (segmenter) {
     let at = 0;
     for (const seg of segmenter.segment(text)) {
@@ -326,7 +404,7 @@ function overlayPdf(layout, def, values, photo, photoScale) {
       const top = (y) => pg.height - y;
       const gapOf = lineGaps(pg.blanks);
       // A blank with nothing after it on its line may borrow the right margin.
-      const lastOnLine = (b) => !pg.blanks.some((o) => o !== b && Math.abs(o.y - b.y) <= 2 && o.x > b.x);
+      const lastOnLine = (b) => !b.more && !pg.blanks.some((o) => o !== b && Math.abs(o.y - b.y) <= 2 && o.x > b.x);
       doc.font('kh');
       for (const b of pg.blanks) {
         const key = def.fields[fieldAt]; fieldAt += 1;
@@ -385,7 +463,7 @@ function overlayPdf(layout, def, values, photo, photoScale) {
  *   photo?: Buffer|null, photoScale?: number, title?: string }} opts  photoScale: 1 = the frame's size; title: the PDF's title
  */
 export async function fillForm({ formKey, templateBytes, layout, values, photo = null, photoScale = 1, title }) {
-  const def = FORMS[formKey];
+  const def = layoutOf(formKey, layout);
   const { pdf: overlay, report } = await overlayPdf(layout, def, values, photo, photoScale);
   const out = await PdfLib.load(templateBytes);
   const stamped = await out.embedPdf(overlay, layout.map((_, i) => i));

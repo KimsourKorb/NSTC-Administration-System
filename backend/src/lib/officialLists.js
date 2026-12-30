@@ -5,11 +5,14 @@ import ExcelJS from 'exceljs';
 
 // The team programmes of a season (team_programmes.team) and how they are written on the lists.
 export const TEAMS = ['national', 'development', 'youth_para', 'national_para'];
+const PARA = ['youth_para', 'national_para'];
 const KM_DIGITS = '០១២៣៤៥៦៧៨៩';
 export const kmNum = (v) => String(v).replace(/[0-9]/g, (d) => KM_DIGITS[d]);
 const TEAM_TITLE = { national: 'ក្រុមកីឡាជម្រើសជាតិ', development: 'ក្រុមកីឡាថ្នាល', youth_para: 'ក្រុមយុវជនពិការ', national_para: 'ក្រុមជម្រើសជាតិជនពិការ' };
 const TEAM_SHORT = { national: 'ជម្រើសជាតិ', development: 'ថ្នាល', youth_para: 'យុវជនពិការ', national_para: 'ជម្រើសជាតិជនពិការ' };
 const SECTOR = { public: 'រដ្ឋ', private: 'ឯកជន' };
+const SHIFT = { morning: 'ព្រឹក', evening: 'ល្ងាច', full_time: 'ពេញម៉ោង' };
+const CLASS_DAYS = { weekday: 'ចន្ទ-សុក្រ', weekend: 'សៅរ៍-អាទិត្យ' };
 const CIVIL = ['civil_servant', 'contract_officer'];
 const ROLE_ORDER = { coach: 0, assistant: 1, athlete: 2 };
 const countryKm = new Intl.DisplayNames(['km'], { type: 'region' });
@@ -36,8 +39,9 @@ const nationalResult = (f) => {
   if (!n || !n.rank) return '';
   return n.discipline && n.discipline !== f.discipline ? `${n.rank} (${n.discipline})` : n.rank;
 };
+const games = (name, rows) => (rows || []).filter((g) => g.result).map((g) => `${name}${g.edition ? kmNum(g.edition) : ''}${g.year ? ` (${g.year})` : ''}៖ ${g.result}`);
 export const internationalResults = (f) => [
-  ...(f.sea_games || []).filter((g) => g.result).map((g) => `ស៊ីហ្គេម${g.edition ? kmNum(g.edition) : ''}${g.year ? ` (${g.year})` : ''}៖ ${g.result}`),
+  ...games('ស៊ីហ្គេម', f.sea_games), ...games('អាស៊ានប៉ារ៉ាហ្គេម', f.para_games),
   ...(f.international || []).filter((g) => g.result).map((g) => `${g.competition || 'អន្តរជាតិ'}${g.year ? ` (${g.year})` : ''}៖ ${g.result}`),
 ].join('; ');
 
@@ -94,31 +98,34 @@ function sheets({ titles, combined }) {
         col('រាជធានី/ខេត្ត', 9.1, (p) => p.f.school?.province || '', { headSize: 8 }),
         col('ថ្នាក់ទី', 5, (p) => p.f.school?.grade || '', { headSize: 8 }),
         col('ក្រុម', 5.1, (p) => p.f.school?.class_name || '', { headSize: 8 }),
-        col('វេន\nសិក្សា', 6.1, (p) => p.f.school?.shift || '', { headSize: 8 }),
+        col('វេន\nសិក្សា', 8, (p) => SHIFT[p.f.school?.shift] || '', { headSize: 8 }),
         col('ឆ្នាំសិក្សា', 9.1, (p) => p.f.school?.academic_year || ''),
         col('លេខទូរស័ព្ទ', 10, (p) => p.phone || ''),
         col('រដ្ឋ/ឯកជន', 7.9, (p) => SECTOR[p.f.school?.sector] || '', { headSize: 8 }),
         col('ផ្សេងៗ', 9.6, note('students'))] },
     { key: 'university', name: 'បញ្ជីនិស្សិត', title: [titles.main, 'ជានិស្សិតកំពុងសិក្សានៅតាមគ្រឹះស្ថានឧត្តមសិក្សារដ្ឋ និងឯកជន'], include: (p) => p.f.occupation === 'university',
-      form: ['university.name', 'university.major', 'university.year', 'university.generation', 'university.shift', 'university.academic_year', 'university.sector', 'phone', 'note'],
+      form: ['university.name', 'university.province', 'university.major', 'university.year', 'university.generation', 'university.class_days', 'university.shift', 'university.academic_year', 'university.sector', 'phone', 'note'],
       columns: [NAME, ...person,
         col('គ្រឹះស្ថានឧត្តមសិក្សា', 16.9, (p) => p.f.university?.name || '', { align: 'left', wrap: true }),
+        col('រាជធានី/ខេត្ត', 9.1, (p) => p.f.university?.province || '', { headSize: 8 }),
         col('ឯកទេស', 8.7, (p) => p.f.university?.major || '', { wrap: true }),
         col('ឆ្នាំទី', 3.9, (p) => p.f.university?.year || '', { headSize: 8 }),
         col('ជំនាន់', 4.4, (p) => p.f.university?.generation || '', { headSize: 8 }),
-        col('វេន\nសិក្សា', 6, (p) => p.f.university?.shift || '', { headSize: 8 }),
-        col('ឆ្នាំសិក្សា', 7.6, (p) => p.f.university?.academic_year || ''),
+        col('ថ្នាក់', 11, (p) => CLASS_DAYS[p.f.university?.class_days] || '', { headSize: 8 }),
+        col('វេន\nសិក្សា', 8, (p) => SHIFT[p.f.university?.shift] || '', { headSize: 8 }),
+        col('ឆ្នាំសិក្សា', 9.1, (p) => p.f.university?.academic_year || ''),
         col('លេខទូរស័ព្ទ', 10.6, (p) => p.phone || ''),
         col('រដ្ឋ/ឯកជន', 6.6, (p) => SECTOR[p.f.university?.sector] || '', { headSize: 8 }),
         col('ផ្សេងៗ', 8.4, note('university'))] },
     { key: 'civil', name: 'បញ្ជីមន្ត្រីរាជការ កងកម្លាំង', title: [titles.main, 'ជាមន្ត្រីរាជការ កងកម្លាំង'], include: (p) => CIVIL.includes(p.f.occupation),
-      form: ['work.position', 'work.office', 'work.department', 'work.general_department', 'work.ministry', 'phone', 'note'],
+      form: ['work.position', 'work.office', 'work.department', 'work.general_department', 'work.ministry', 'work.province', 'phone', 'note'],
       columns: [NAME, col('ភេទ', 4.1, gender), col('តួនាទី', 8, roleText), col('ប្រភេទកីឡា', 9.6, (p) => p.sport_km || ''),
         col('តួនាទី', 9, (p) => p.f.work?.position || '', { group: 'អង្គភាព', wrap: true }),
         col('ការិយាល័យ', 18.6, (p) => p.f.work?.office || p.f.work?.unit || '', { group: 'អង្គភាព', wrap: true }),
         col('នាយកដ្ឋាន', 14.6, (p) => p.f.work?.department || '', { group: 'អង្គភាព', wrap: true }),
         col('អគ្គនាយកដ្ឋាន', 17.6, (p) => p.f.work?.general_department || '', { group: 'អង្គភាព', wrap: true }),
         col('ក្រសួង', 14.6, (p) => p.f.work?.ministry || '', { group: 'អង្គភាព', wrap: true }),
+        col('រាជធានី/ខេត្ត', 9.1, (p) => p.f.work?.province || '', { group: 'អង្គភាព', headSize: 8 }),
         col('លេខទូរស័ព្ទ', 10.9, (p) => p.phone || ''), col('ផ្សេងៗ', 7.9, note('civil'))] },
     { key: 'bank', name: 'បញ្ជីគណនីយអេស៊ីលីដា', bank: true, size: 10,
       title: [`បញ្ជីគណនីអេស៊ីលីដា ប្រាក់រៀល របស់គ្រូបង្វឹក គ្រូជំនួយ កីឡាករ កីឡាការិនី ${titles.teamYear}`], include: () => true,
@@ -269,7 +276,9 @@ export async function buildWorkbook({ people, titles, letterhead, institution, m
  */
 export function listTitles({ year, national, international, team }) {
   const teamYear = `${TEAM_TITLE[team]}ឆ្នាំ${kmNum(year)}`;
-  return { year, national, international, teamYear, teamShort: TEAM_SHORT[team],
+  // The heading set by the administrators names the SEA Games; the para teams go to the ASEAN Para Games.
+  const abroad = PARA.includes(team) ? 'គុណផលអាស៊ានប៉ារ៉ាហ្គេម និងប្រកួតអន្តរជាតិនានា' : international;
+  return { year, national, international: abroad, teamYear, teamShort: TEAM_SHORT[team],
     main: `បញ្ជីរាយនាមគ្រូបង្វឹក គ្រូជំនួយ កីឡាករ កីឡាការិនី ${teamYear}` };
 }
 
@@ -284,6 +293,7 @@ export function sheetDefs(titles, combined = false) {
  * individual record where they overlap), or `column` for a column of the person's own record. Labels are shown as is.
  */
 const opt = (pairs) => pairs.map(([value, km, en]) => ({ value, km, en }));
+const SHIFT_OPTIONS = opt([['morning', 'ព្រឹក', 'Morning'], ['evening', 'ល្ងាច', 'Evening'], ['full_time', 'ពេញម៉ោង', 'Full time']]);
 export const FIELDS = {
   occupation: { path: 'occupation', km: 'មុខរបរ', en: 'Occupation', type: 'select', width: 9,
     options: opt([['student', 'សិស្ស', 'School student'], ['university', 'និស្សិត', 'University student'], ['civil_servant', 'មន្ត្រីរាជការ', 'Civil servant'],
@@ -302,14 +312,16 @@ export const FIELDS = {
   'school.province': { path: 'school.province', km: 'រាជធានី/ខេត្ត', en: 'Capital / province', max: 80, width: 8 },
   'school.grade': { path: 'school.grade', km: 'ថ្នាក់ទី', en: 'Grade', max: 20, width: 4 },
   'school.class_name': { path: 'school.class_name', km: 'ក្រុម', en: 'Class', max: 20, width: 4 },
-  'school.shift': { path: 'school.shift', km: 'វេនសិក្សា', en: 'Shift', max: 40, width: 6 },
+  'school.shift': { path: 'school.shift', km: 'វេនសិក្សា', en: 'Shift', type: 'select', width: 9, options: SHIFT_OPTIONS },
   'school.academic_year': { path: 'school.academic_year', km: 'ឆ្នាំសិក្សា', en: 'School year', max: 20, width: 6 },
   'school.sector': { path: 'school.sector', km: 'រដ្ឋ/ឯកជន', en: 'Public / private', type: 'select', width: 6, options: opt([['public', 'រដ្ឋ', 'Public'], ['private', 'ឯកជន', 'Private']]) },
   'university.name': { path: 'university.name', km: 'គ្រឹះស្ថានឧត្តមសិក្សា', en: 'University', max: 160, width: 12 },
+  'university.province': { path: 'university.province', km: 'រាជធានី/ខេត្ត', en: 'Capital / province', max: 80, width: 8 },
   'university.major': { path: 'university.major', km: 'ឯកទេស', en: 'Major', max: 120, width: 8 },
   'university.year': { path: 'university.year', km: 'ឆ្នាំទី', en: 'Year', max: 20, width: 4 },
   'university.generation': { path: 'university.generation', km: 'ជំនាន់', en: 'Generation', max: 20, width: 4 },
-  'university.shift': { path: 'university.shift', km: 'វេនសិក្សា', en: 'Shift', max: 40, width: 6 },
+  'university.class_days': { path: 'university.class_days', km: 'ថ្នាក់', en: 'Class days', type: 'select', width: 11, options: opt([['weekday', 'ចន្ទ-សុក្រ', 'Mon–Fri'], ['weekend', 'សៅរ៍-អាទិត្យ', 'Sat–Sun']]) },
+  'university.shift': { path: 'university.shift', km: 'វេនសិក្សា', en: 'Shift', type: 'select', width: 9, options: SHIFT_OPTIONS },
   'university.academic_year': { path: 'university.academic_year', km: 'ឆ្នាំសិក្សា', en: 'School year', max: 20, width: 6 },
   'university.sector': { path: 'university.sector', km: 'រដ្ឋ/ឯកជន', en: 'Public / private', type: 'select', width: 6, options: opt([['public', 'រដ្ឋ', 'Public'], ['private', 'ឯកជន', 'Private']]) },
   'work.position': { path: 'work.position', km: 'តួនាទី', en: 'Position', max: 120, width: 7 },
@@ -317,6 +329,7 @@ export const FIELDS = {
   'work.department': { path: 'work.department', km: 'នាយកដ្ឋាន', en: 'Department', max: 160, width: 10 },
   'work.general_department': { path: 'work.general_department', km: 'អគ្គនាយកដ្ឋាន', en: 'General department', max: 160, width: 10 },
   'work.ministry': { path: 'work.ministry', km: 'ក្រសួង', en: 'Ministry', max: 160, width: 9 },
+  'work.province': { path: 'work.province', km: 'រាជធានី/ខេត្ត', en: 'Capital / province', max: 80, width: 8 },
   bank_account: { path: 'bank_account', km: 'គណនីអេស៊ីលីដាប្រាក់រៀល', en: 'ACLEDA account (riel)', max: 30, width: 10, sensitive: true },
   passport_no: { path: 'passport_no', km: 'លិខិតឆ្លងដែនលេខ', en: 'Passport number', max: 30, width: 9 },
   passport_expiry: { path: 'passport_expiry', km: 'សុពលភាពលិខិតឆ្លងដែន', en: 'Passport valid until', type: 'date', width: 8 },

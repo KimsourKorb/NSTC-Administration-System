@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import PDFDocument from 'pdfkit';
 import { resetDb, createUser, login, makeDepartment, testSportId, pool, PDF } from './helpers.js';
-import { FORMS, periodLength, recogniseForms, fillForm, breakPoints, photoBox, photoRect } from '../src/lib/formFill.js';
+import { FORMS, LAYOUTS, periodLength, recogniseForms, fillForm, buildValues, openDetails, breakPoints, photoBox, photoRect } from '../src/lib/formFill.js';
+import { scanPdf } from '../src/lib/formScan.js';
+import { shiftOf } from '../src/lib/profile.js';
 
 const require = createRequire(import.meta.url);
 
 /** A stand-in form with the structure of a real one: `blanks` dotted lines and `boxes` tick boxes spread over `pages`. */
-function makeForm({ blanks, boxes = 0, pages = 1, photo = true }) {
+function makeForm({ blanks, boxes = 0, pages = 1, photo = true, games = '' }) {
   return new Promise((resolve) => {
     const doc = new PDFDocument({ size: 'LETTER', margin: 40, autoFirstPage: false });
     const chunks = []; doc.on('data', (c) => chunks.push(c)); doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -16,6 +18,7 @@ function makeForm({ blanks, boxes = 0, pages = 1, photo = true }) {
     for (let p = 0; p < pages; p += 1) {
       doc.addPage();
       if (p === 0 && photo) doc.rect(490, 60, 50, 54).stroke();
+      if (p === 0 && games) doc.fontSize(11).text(games, 40, 100, { lineBreak: false });
       let y = 130;
       for (let i = 0; i < perPage && n < blanks; i += 2) {
         doc.fontSize(11).text('Label:', 40, y, { lineBreak: false, continued: true }).text('.'.repeat(40), { lineBreak: false, continued: n + 1 < blanks });
@@ -84,6 +87,7 @@ test('printed details: numbers are never split, long values wrap or shrink, over
   const pts = (t) => breakPoints(t).map((at) => [t.slice(0, at).trim(), t.slice(at).trim()]);
   assert.deepEqual(pts('២០១៩'), [], 'a year is never split');
   assert.deepEqual(pts('30/04/2031'), []);
+  assert.deepEqual(pts('2026-2027'), [['2026-', '2027']], 'a school year may be split after its dash (the 2027 form leaves little room)');
   assert.deepEqual(pts('Asian Championships'), [['Asian', 'Championships']]);
   assert.ok(pts('សាកលវិទ្យាល័យភូមិន្ទភ្នំពេញ').length >= 1, 'Khmer words can be split without spaces');
 
@@ -105,6 +109,11 @@ test('form definitions are consistent, and the training period is counted in who
   assert.equal(FORMS['contract:coach'].fields.length, 23);
   assert.deepEqual([FORMS['record:athlete'].fields.length, FORMS['record:athlete'].checks.length], [82, 21]);
   assert.deepEqual([FORMS['record:coach'].fields.length, FORMS['record:coach'].checks.length], [90, 23]);
+  // The 2027 records: athletes, then coaches of the development and of the para teams.
+  assert.deepEqual(LAYOUTS.slice(4).map((d) => [d.key, d.fields.length, d.checks.length]), [['record:athlete', 80, 29], ['record:coach', 88, 31], ['record:coach', 87, 31]]);
+  for (const d of LAYOUTS) { const keys = [...d.fields.filter(Boolean), ...d.checks]; assert.equal(new Set(keys).size, keys.length, `${d.key}: every detail has one place`); }
+  const sizes = LAYOUTS.map((d) => `${d.pages}/${d.fields.length}/${d.checks.length}`);
+  assert.equal(new Set(sizes).size, sizes.length, 'no two layouts look the same');
   assert.deepEqual(periodLength('2026-01-01', '2026-12-31'), { months: 12, days: 0 });
   assert.deepEqual(periodLength('2026-01-05', '2026-12-31'), { months: 11, days: 27 });
   assert.deepEqual(periodLength('2026-03-10', '2026-03-24'), { months: 0, days: 15 });
@@ -125,7 +134,46 @@ test('one upload can hold several forms; each is recognised by its blanks and ti
   assert.deepEqual(found.unrecognised, []);
 });
 
-test('form library: only administrators upload; files are checked; the eight slots are listed', async () => {
+test('a dotted line written in two pieces is one blank; two blanks with a word between them stay two', async () => {
+  const pdf = await new Promise((resolve) => {
+    const doc = new PDFDocument({ size: 'LETTER', margin: 40 }); const chunks = [];
+    doc.on('data', (c) => chunks.push(c)); doc.on('end', () => resolve(Buffer.concat(chunks)));
+    const dots = '.'.repeat(30); const w = doc.fontSize(11).widthOfString(dots); const put = (t, x, y) => doc.text(t, x, y, { lineBreak: false });
+    put(dots, 60, 100); put(dots, 60 + w - 5, 100);   // overlapping a little
+    put(dots, 60, 130); put(dots, 60 + w + 6, 130);   // a small gap with nothing in it
+    put(dots, 60, 160); put('to', 60 + w + 0.5, 160); put(dots, 60 + w + 9.5, 160); // a short word between: two blanks
+    doc.end();
+  });
+  const [page] = await scanPdf(pdf);
+  assert.deepEqual([...new Set(page.blanks.map((b) => b.y))].map((y) => page.blanks.filter((b) => b.y === y).length), [1, 1, 2]);
+  assert.deepEqual(page.blanks.map((b) => Boolean(b.more)), [false, false, true, false], 'text after a blank: its value may not run on into it');
+});
+
+test('2027 records: class, shift, class days, generation and office are printed; para teams print the ASEAN Para Games', () => {
+  const person = (profile) => ({ full_name_km: 'ក', full_name_en: 'K', profile });
+  const def = LAYOUTS[4];
+  const student = buildValues(person({ occupation: 'student', school: { grade: '11', class_name: 'A', shift: 'full_time', name: 'S', academic_year: '2026-2027' } }), { team: 'development' });
+  assert.equal(student.text.school_class, '11A'); assert.ok(student.checks.has('school_full_time'));
+  assert.equal(buildValues(person({ school: { grade: '11A', class_name: 'A' } })).text.school_class, '11A', 'the class is not printed twice');
+  const uni = buildValues(person({ occupation: 'university', university: { year: '2', generation: '14', class_days: 'weekend', shift: 'morning' } }));
+  assert.equal(uni.text.uni_generation, '14'); assert.ok(uni.checks.has('uni_weekend') && uni.checks.has('uni_morning'));
+  const work = buildValues(person({ occupation: 'civil_servant', work: { position: 'P', office: 'O', general_department: 'G', ministry: 'M', province: 'V' } }));
+  assert.deepEqual(['work_office', 'work_unit', 'work_general_department'].map((k) => work.text[k]), ['O', 'O', 'G'], 'the 2026 form prints the office as the unit');
+  // Every value of the 2027 form has a place to go.
+  for (const v of [student, uni, work]) for (const c of v.checks) assert.ok(def.checks.includes(c), c);
+  const both = person({ sea_participated: 'no', para_games: [{ edition: '12', year: 2023, country: 'កម្ពុជា', result: 'មេដាយមាស' }] });
+  assert.equal(buildValues(both, { team: 'youth_para' }).text.sea0_result, 'មេដាយមាស'); assert.ok(buildValues(both, { team: 'youth_para' }).checks.has('sea_yes'));
+  assert.equal(buildValues(both, { team: 'development' }).text.sea0_result, undefined); assert.ok(buildValues(both, { team: 'development' }).checks.has('sea_no'));
+  // Shifts typed as words on earlier lists.
+  assert.deepEqual(['ព្រឹក', 'ល្ងាច', 'ព្រឹក.ល្ងាច', 'ពេញម៉ោង', 'Morning', 'full time', 'x'].map(shiftOf), ['morning', 'evening', 'full_time', 'full_time', 'morning', 'full_time', 'x']);
+  // What would stay blank: only what applies to the person.
+  const open = (p, o) => openDetails(p, o).map((d) => d.key);
+  assert.ok(open(person({}), { kind: 'athlete' }).includes('parents')); assert.ok(!open(person({}), { kind: 'coach' }).includes('parents'));
+  assert.ok(open(person({}), { kind: 'athlete', para: true }).includes('para_games')); assert.ok(!open(both, { kind: 'athlete', para: true }).includes('para_games'));
+  assert.ok(!open(person({ sea_participated: 'no' }), { kind: 'athlete' }).includes('sea_games')); assert.ok(open(person({ sea_participated: 'yes' }), { kind: 'athlete' }).includes('sea_games'));
+});
+
+test('form library: only administrators upload; files are checked; the sixteen slots are listed', async () => {
   assert.equal((await send(rep, 'national', await makeForm({ blanks: 27 }))).status, 403);
   assert.equal((await rep.get('/api/form-templates')).status, 403);
   assert.equal((await send(admin, 'national', Buffer.from('<html>not a pdf</html>'))).status, 400);
@@ -139,7 +187,7 @@ test('form library: only administrators upload; files are checked; the eight slo
   contractId = up.saved[0].id;
   body(await send(admin, 'national', await makeForm({ blanks: 90, boxes: 23, pages: 2 })));
   const { slots } = body(await admin.get('/api/form-templates'));
-  assert.equal(slots.length, 8);
+  assert.equal(slots.length, 16);
   assert.equal(slots.filter((s) => s.template).length, 2);
   assert.equal(slots.find((s) => s.team === 'development' && s.doc_kind === 'contract' && s.person_group === 'athlete').template, null);
 
@@ -190,10 +238,15 @@ test('printing waits for the details the official lists need', async () => {
   // The occupation brings its own required details: a student needs the school, grade, province and academic year.
   const got = body(await rep.get(`/api/athletes/${athlete}`));
   body(await rep.patch(`/api/athletes/${athlete}`).send({ profile: { ...got.profile, occupation: 'student', discipline: '-60 kg', shirt_size: 'M', shoe_size: '41', school: { name: 'Bak Touk' } } }));
-  assert.deepEqual(body(await rep.get(`/api/athletes/${athlete}/forms`)).missing.map((m) => m.key), ['school.province', 'school.grade', 'school.academic_year']);
+  assert.deepEqual(body(await rep.get(`/api/athletes/${athlete}/forms`)).missing.map((m) => m.key), ['school.province', 'school.grade', 'school.class_name', 'school.shift', 'school.academic_year']);
+  body(await rep.patch(`/api/athletes/${athlete}`).send({ profile: { ...got.profile, occupation: 'university', discipline: '-60 kg', shirt_size: 'M', shoe_size: '41', university: { name: 'RUPP', shift: 'ព្រឹក' } } }));
+  assert.equal(body(await rep.get(`/api/athletes/${athlete}`)).profile.university.shift, 'morning');
+  assert.equal((await rep.patch(`/api/athletes/${athlete}`).send({ profile: { university: { shift: 'sometimes' } } })).status, 400);
+  assert.deepEqual(body(await rep.get(`/api/athletes/${athlete}/forms`)).missing.map((m) => m.key),
+    ['university.province', 'university.major', 'university.year', 'university.generation', 'university.class_days', 'university.academic_year']);
   body(await rep.patch(`/api/athletes/${athlete}`).send({ profile: { ...got.profile, occupation: 'civil_servant', discipline: '-60 kg', shirt_size: 'M', shoe_size: '41',
-    work: { position: 'Officer', office: 'Sports office', ministry: 'MoEYS' } } }));
-  assert.deepEqual(body(await rep.get(`/api/athletes/${athlete}/forms`)).missing, [], 'the office counts as the unit');
+    work: { position: 'Officer', unit: 'Sports office', ministry: 'MoEYS', province: 'PP' } } }));
+  assert.deepEqual(body(await rep.get(`/api/athletes/${athlete}/forms`)).missing, [], 'the unit counts as the office');
   // The ID card number may come from the registration form instead.
   const before = body(await rep.get(`/api/athletes/${athlete}`)).profile;
   body(await rep.patch(`/api/athletes/${athlete}`).send({ profile: { ...before, id_card_no: '' } }));
@@ -248,6 +301,35 @@ test('printing follows the member\'s team: senior → national forms only, devel
   assert.deepEqual(body(await rep.get(`/api/athletes/${athlete}/forms`)).forms.map((f) => f.team).sort(), ['development', 'national']);
   await pool.query("UPDATE athletes SET level = 'senior' WHERE id = $1", [athlete]);
   await pool.query('DELETE FROM form_templates WHERE id = $1', [dev]); // leave the library as the next test expects
+});
+
+test('para teams: their own forms, offered first to the members registered to a para team this season', async () => {
+  const season = new Date().getFullYear();
+  if (!(await pool.query('SELECT 1 FROM team_programmes WHERE season = $1', [season])).rowCount) await pool.query("INSERT INTO team_programmes(team, season) SELECT unnest(ARRAY['national','development','youth_para','national_para']), $1", [season]);
+  const paraForm = await makeForm({ blanks: 80, boxes: 29, pages: 2, games: 'ASEAN PARA Games' });
+  // A file of a para team cannot land on another team, nor the other way round.
+  const wrong = await send(admin, 'development', paraForm);
+  assert.equal(wrong.status, 400); assert.match(wrong.body.error.message, /para team/); assert.equal(wrong.body.error.details.games, 'para');
+  assert.equal((await send(admin, 'youth_para', await makeForm({ blanks: 80, boxes: 29, pages: 2, games: 'SEA Games' }))).status, 400);
+  const id = body(await send(admin, 'youth_para', paraForm)).saved[0].id;
+  // Not on the para team: neither offered nor printed.
+  assert.deepEqual(body(await rep.get(`/api/athletes/${athlete}/forms`)).teams, ['national']);
+  assert.equal((await rep.get(`/api/athletes/${athlete}/forms/${id}`)).status, 400);
+  const programme = (await pool.query("SELECT id FROM team_programmes WHERE team = 'youth_para' AND season = $1", [season])).rows[0].id;
+  body(await rep.post(`/api/athletes/${athlete}/teams`).send({ programme_id: programme }));
+  const listed = body(await rep.get(`/api/athletes/${athlete}/forms`));
+  assert.deepEqual(listed.teams, ['youth_para', 'national']);
+  assert.deepEqual(listed.forms.map((f) => f.team), ['youth_para', 'national']);
+  assert.ok(listed.open.some((o) => o.key === 'para_games') && !listed.open.some((o) => o.key === 'sea_games'));
+  const { profile } = body(await rep.get(`/api/athletes/${athlete}`));
+  body(await rep.patch(`/api/athletes/${athlete}`).send({ profile: { ...profile, para_participated: 'yes', para_games: [{ edition: '12', year: 2023, country: 'Cambodia', result: 'Para gold' }] } }));
+  const r = await binary(rep.get(`/api/athletes/${athlete}/forms/${id}`));
+  assert.equal(r.status, 200);
+  const text = await pdfText(r.body);
+  assert.match(text, /Para gold/); assert.ok(!text.includes('Silver'), 'the SEA Games result is not printed on a para record');
+  assert.equal((await binary(admin.get(`/api/form-templates/${id}/preview`))).status, 200);
+  await pool.query('DELETE FROM form_templates WHERE id = $1', [id]);
+  await pool.query("DELETE FROM programme_people WHERE programme_id = $1", [programme]);
 });
 
 test('replacing a form keeps the training period and the history; removing takes it out of use', async () => {

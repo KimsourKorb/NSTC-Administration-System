@@ -120,6 +120,7 @@ export default function ImageCropper({ file, shapes = [{ key: 'free', km: 'ស�
 /** Picture frames used by the system. */
 export const PHOTO_SHAPES = [
   { key: 'id', km: 'រូបថតប័ណ្ណ ៣×៤', en: 'ID photo 3:4', aspect: 3 / 4 },
+  { key: 'id46', km: 'រូបថត ៤×៦', en: 'Photo 4×6', aspect: 4 / 6 },
   { key: 'square', km: 'ការ៉េ', en: 'Square', aspect: 1 },
   { key: 'free', km: 'សេរី', en: 'Free', aspect: null },
 ];

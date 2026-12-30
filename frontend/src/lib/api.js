@@ -11,6 +11,7 @@ export class ApiError extends Error {
     this.status = status;
     this.code = body?.error?.code;
     this.fields = body?.error?.details?.fields || {};
+    this.details = body?.error?.details || null;
     this.body = body;
   }
 }

@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Save, ClipboardList, Pencil } from 'lucide-react';
 import { api } from '../lib/api.js';
-import { useI18n, GENDER, OCCUPATION, LANGUAGE_LEVEL, MARITAL } from '../lib/i18n.jsx';
+import { useI18n, GENDER, OCCUPATION, LANGUAGE_LEVEL, MARITAL, SHIFT, CLASS_DAYS } from '../lib/i18n.jsx';
 import { useFetch } from '../lib/hooks.js';
 import { fmtDate } from '../lib/format.js';
 import { Panel, Loading, ErrorState, Spinner, useFeedback } from '../components/ui.jsx';
@@ -17,6 +17,7 @@ import { requiredPaths } from '../lib/requiredDetails.js';
 const ROWS = 3; // the paper form has room for three entries
 const PLACE = [['house', 'ផ្ទះលេខ', 'House no.'], ['street', 'ផ្លូវលេខ', 'Street'], ['village', 'ភូមិ', 'Village'], ['commune', 'ឃុំ/សង្កាត់', 'Commune / Sangkat'],
   ['district', 'ស្រុក/ខណ្ឌ', 'District / Khan'], ['province', 'រាជធានី/ខេត្ត', 'Capital / Province']];
+const CIVIL = ['civil_servant', 'contract_officer'];
 const WORKING = ['civil_servant', 'contract_officer', 'private'];
 
 const read = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
@@ -46,6 +47,7 @@ export default function PersonRecord({ base }) {
   const fb = useFeedback();
   const nav = useNavigate();
   const person = useFetch(`/${base}/${id}`);
+  const programmes = useFetch(`/${base}/${id}/teams`); // a para team's record asks for the ASEAN Para Games
   const [p, setP] = useState(/** @type {Record<string, any>} */ ({}));
   const [errors, setErrors] = useState(/** @type {Record<string, any>} */ ({}));
   const [formError, setFormError] = useState(null);
@@ -64,7 +66,7 @@ export default function PersonRecord({ base }) {
     const v = read(p, path);
     if (v !== undefined && v !== null && String(v).trim() !== '') return false;
     if (path === 'id_card_no' && r.national_id) return false;
-    if (path === 'work.unit' && p.work?.office) return false;
+    if (path === 'work.office' && p.work?.unit) return false;
     return !path.startsWith('passport_');
   });
   if (!r.phone) missing.unshift('phone');
@@ -101,6 +103,8 @@ export default function PersonRecord({ base }) {
     </fieldset>
   );
   const place = (prefix) => PLACE.map(([k, km, en]) => box(`${prefix}.${k}`, km, en, { max: k === 'house' ? 30 : 80 }));
+  const options = (labels) => Object.entries(labels).map(([k, v]) => [k, L(...v)]);
+  const para = Boolean(programmes.data?.some((t) => t.team === 'youth_para' || t.team === 'national_para') || p.para_participated || p.para_games?.length);
   const yesNo = [['yes', L('ធ្លាប់', 'Yes')], ['no', L('មិនធ្លាប់', 'No')]];
 
   const submit = async (ev) => {
@@ -108,7 +112,7 @@ export default function PersonRecord({ base }) {
     // Only the details of the chosen occupation are printed: drop the others so nothing stale lands on the form.
     const body = { ...p };
     // Rows can be filled in any order: send every row as an object (empty ones are dropped by the server).
-    for (const k of ['sea_games', 'international', 'certificates']) if (body[k]) body[k] = Array.from(body[k], (row) => row || {});
+    for (const k of ['sea_games', 'para_games', 'international', 'certificates']) if (body[k]) body[k] = Array.from(body[k], (row) => row || {});
     if (body.occupation !== 'student') delete body.school;
     if (body.occupation !== 'university') delete body.university;
     if (!WORKING.includes(body.occupation)) delete body.work;
@@ -206,15 +210,22 @@ export default function PersonRecord({ base }) {
           <Section no="១១" title={L('មុខរបរបច្ចុប្បន្ន', 'Current occupation')}>
             {choice('occupation', 'មុខរបរ', 'Occupation', Object.entries(OCCUPATION).map(([k, v]) => [k, L(...v)]))}
             {p.occupation === 'student' && <>
-              {box('school.grade', 'ថ្នាក់ទី', 'Grade', { max: 20 })}{box('school.name', 'នៃ (សាលា)', 'School', { max: 160 })}
+              {box('school.grade', 'ថ្នាក់ទី', 'Grade', { max: 20 })}{box('school.class_name', 'ថ្នាក់ (ក/ខ/គ ឬ A/B/C)', 'Class (A/B/C)', { max: 20 })}
+              {choice('school.shift', 'វេនសិក្សា', 'Shift', options(SHIFT))}{box('school.name', 'នៃ (សាលា)', 'School', { max: 160 })}
               {box('school.academic_year', 'ឆ្នាំសិក្សា', 'Academic year', { max: 20, placeholder: '2025-2026' })}{box('school.province', 'រាជធានី/ខេត្ត', 'Capital / Province', { max: 80 })}
             </>}
             {p.occupation === 'university' && <>
-              {box('university.year', 'ឆ្នាំទី', 'Year', { max: 20 })}{box('university.major', 'ឯកទេស', 'Major')}{box('university.name', 'នៃ (សាកលវិទ្យាល័យ)', 'University', { max: 160 })}
+              {box('university.year', 'និស្សិតឆ្នាំទី', 'Year', { max: 20 })}{box('university.generation', 'ជំនាន់ទី', 'Generation', { max: 20 })}
+              {choice('university.class_days', 'ថ្នាក់', 'Class days', options(CLASS_DAYS))}{choice('university.shift', 'វេនសិក្សា', 'Shift', options(SHIFT))}{box('university.major', 'ឯកទេស', 'Major')}{box('university.name', 'នៃ (សាកលវិទ្យាល័យ)', 'University', { max: 160 })}
               {box('university.academic_year', 'ឆ្នាំសិក្សា', 'Academic year', { max: 20, placeholder: '2025-2026' })}{box('university.province', 'រាជធានី/ខេត្ត', 'Capital / Province', { max: 80 })}
             </>}
             {WORKING.includes(p.occupation) && <>
-              {box('work.position', 'តួនាទីក្នុងអង្គភាព', 'Position')}{box('work.unit', 'នៃ (អង្គភាព)', 'Unit', { max: 160 })}
+              {box('work.position', CIVIL.includes(p.occupation) ? 'មុខតំណែងក្នុងអង្គភាព' : 'តួនាទី', 'Position')}
+              {CIVIL.includes(p.occupation) && <>
+                {box('work.office', 'ការិយាល័យ', 'Office', { max: 160, placeholder: p.work?.unit || undefined })}{box('work.department', 'នាយកដ្ឋាន', 'Department', { max: 160 })}
+                {box('work.general_department', 'អគ្គនាយកដ្ឋាន', 'General department', { max: 160 })}
+              </>}
+              {(!CIVIL.includes(p.occupation) || r.profile?.work?.unit) && box('work.unit', 'អង្គភាព ឬកន្លែងធ្វើការ', 'Unit or workplace', { max: 160 })}
               {box('work.ministry', 'ក្រសួង', 'Ministry', { max: 160 })}{box('work.province', 'រាជធានី/ខេត្ត', 'Capital / Province', { max: 80 })}
             </>}
           </Section>
@@ -244,6 +255,19 @@ export default function PersonRecord({ base }) {
               </div>
             ))}
           </Section>
+
+          {para && (
+            <Section no="១៨" title={athlete ? L('ប្រកួតកីឡាអាស៊ានប៉ារ៉ាហ្គេម (ASEAN Para Games)', 'ASEAN Para Games') : L('ដឹកនាំការប្រកួតកីឡាអាស៊ានប៉ារ៉ាហ្គេម (ASEAN Para Games)', 'ASEAN Para Games led')}
+              hint={L('បោះពុម្ពលើសលាកបត្ររបស់ក្រុមជនពិការ ជំនួសកីឡាស៊ីហ្គេម។', 'Printed on the para teams’ individual record in place of the SEA Games.')}>
+              {choice('para_participated', 'ធ្លាប់ចូលរួម', 'Has taken part', yesNo)}
+              {Array.from({ length: ROWS }, (_, i) => (
+                <div className="rec-row rec-row--4 rec-span-full" key={i}>
+                  {box(`para_games.${i}.edition`, 'លើកទី', 'Edition', { max: 20 })}{year(`para_games.${i}.year`, 'នៅឆ្នាំ', 'Year')}
+                  {box(`para_games.${i}.country`, 'ប្រទេស', 'Country', { max: 80 })}{box(`para_games.${i}.result`, 'ចំណាត់ថ្នាក់ ឬមេដាយ', 'Rank or medal', { max: 80 })}
+                </div>
+              ))}
+            </Section>
+          )}
 
           <Section no="១៩" title={athlete ? L('ការប្រកួតកីឡាអន្តរជាតិនានា', 'Other international competitions') : L('ដឹកនាំការប្រកួតកីឡាអន្តរជាតិផ្សេងៗ', 'Other international competitions led')}>
             {choice('intl_participated', 'ធ្លាប់ចូលរួម', 'Has taken part', yesNo)}

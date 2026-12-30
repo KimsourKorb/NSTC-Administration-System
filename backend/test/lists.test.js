@@ -107,10 +107,11 @@ test('sheet forms: fill in, save all at once, invalid cells reported, nothing le
   // The occupation decides the next sheets; each shows only its people.
   const students = body(await rep.get(`/api/official-lists/sheet?${q({ sheet: 'students' })}`));
   assert.deepEqual(students.rows.map((r) => r.full_name_en), ['Sok Dara']);
-  body(await save(rep, 'students', [{ kind: 'athlete', id: ids.dara, values: { 'school.name': 'វិទ្យាល័យព្រះយុគន្ធរ', 'school.grade': '10', 'school.class_name': 'A', 'school.sector': 'public' } }]));
+  body(await save(rep, 'students', [{ kind: 'athlete', id: ids.dara, values: { 'school.name': 'វិទ្យាល័យព្រះយុគន្ធរ', 'school.grade': '10', 'school.class_name': 'A', 'school.shift': 'morning', 'school.sector': 'public' } }]));
+  assert.equal((await save(rep, 'students', [{ kind: 'athlete', id: ids.dara, values: { 'school.shift': 'sometimes' } }])).status, 400);
   assert.equal((await save(rep, 'students', [{ kind: 'athlete', id: ids.dara, values: { 'school.sector': 'secret' } }])).status, 400);
-  body(await save(rep, 'university', [{ kind: 'athlete', id: ids.thida, values: { 'university.name': 'សាកលវិទ្យាល័យភូមិន្ទភ្នំពេញ', 'university.generation': '25' } }]));
-  body(await save(rep, 'civil', [{ kind: 'coach', id: ids.coach, values: { 'work.position': 'មន្ត្រី', 'work.office': 'ការិយាល័យបច្ចេកទេស', 'work.ministry': 'មហាផ្ទៃ' } }]));
+  body(await save(rep, 'university', [{ kind: 'athlete', id: ids.thida, values: { 'university.name': 'សាកលវិទ្យាល័យភូមិន្ទភ្នំពេញ', 'university.generation': '25', 'university.province': 'ភ្នំពេញ', 'university.class_days': 'weekend', 'university.shift': 'evening' } }]));
+  body(await save(rep, 'civil', [{ kind: 'coach', id: ids.coach, values: { 'work.position': 'មន្ត្រី', 'work.office': 'ការិយាល័យបច្ចេកទេស', 'work.ministry': 'មហាផ្ទៃ', 'work.province': 'កណ្ដាល' } }]));
   const records = body(await rep.get(`/api/official-lists/sheet?${q({ sheet: 'records' })}`));
   assert.equal(records.rows.length, 2, 'every athlete can be given a record');
   body(await save(rep, 'records', [{ kind: 'athlete', id: ids.dara, values: { record: '10.52 វិនាទី' } }]));
@@ -221,7 +222,9 @@ test('the workbook: the team and season in the titles, what the forms filled in,
   assert.match(textOf(main), /សរុបចំនួន ៥ នាក់  ស្រី ២ នាក់/);
   const dara = tableRows(main).find((r) => r[1] === 'សុខ');
   assert.deepEqual(dara.slice(3, 16), ['SOK DARA', 'ប', 'កីឡាករ', '100m', 'មេដាយមាស', 'ស៊ីហ្គេម៣២៖ មេដាយសំរិទ្ធ', '178', 'L', '42', '010203040', '012 999 888', 'កីឡាករឆ្នើម']);
-  assert.deepEqual(tableRows(wb.getWorksheet('បញ្ជីសិស្ស'))[0].slice(7, 15), ['វិទ្យាល័យព្រះយុគន្ធរ', '', '10', 'A', '', '', '012 999 888', 'រដ្ឋ']);
+  assert.deepEqual(tableRows(wb.getWorksheet('បញ្ជីសិស្ស'))[0].slice(7, 15), ['វិទ្យាល័យព្រះយុគន្ធរ', '', '10', 'A', 'ព្រឹក', '', '012 999 888', 'រដ្ឋ']);
+  assert.deepEqual(tableRows(wb.getWorksheet('បញ្ជីនិស្សិត'))[0].slice(7, 15), ['សាកលវិទ្យាល័យភូមិន្ទភ្នំពេញ', 'ភ្នំពេញ', '', '', '25', 'សៅរ៍-អាទិត្យ', 'ល្ងាច', '']);
+  assert.match(textOf(wb.getWorksheet('បញ្ជីមន្ត្រីរាជការ កងកម្លាំង')), /មហាផ្ទៃ \| កណ្ដាល/);
   assert.match(tableRows(wb.getWorksheet('បញ្ជីរាយនាមកីឡាមានកំណត់ត្រា'))[0].join('|'), /10\.52 វិនាទី/);
   const bank = tableRows(wb.getWorksheet('បញ្ជីគណនីយអេស៊ីលីដា')).find((r) => r[1] === 'សុខ');
   assert.deepEqual(bank.slice(7, 10), ['010203040', '0001-12345-678', 'ថ្នាល']);

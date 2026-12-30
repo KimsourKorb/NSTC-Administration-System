@@ -10,13 +10,15 @@ import { parse, z, optDate, idParam, id as idSchema } from '../lib/validate.js';
 import { requirePerm, assertDeptAccess, can } from '../middleware/auth.js';
 import { audit } from '../lib/audit.js';
 import { upload, saveFile, sendStored, resolveKey, removeFile } from '../lib/storage.js';
-import { FORMS, recogniseForms, fillForm, previewValues, buildValues } from '../lib/formFill.js';
+import { FORMS, PARA_TEAMS, recogniseForms, fillForm, previewValues, buildValues, openDetails } from '../lib/formFill.js';
+import { TEAMS } from '../lib/officialLists.js';
+import { OPEN_SEASONS } from '../lib/teamAuto.js';
 import { missingDetails } from '../lib/requiredDetails.js';
 import { getSetting } from '../lib/settings.js';
 
 const router = Router();
 
-const TEAMS = ['national', 'development'];
+const TEAM_EN = { national: 'national team', development: 'development team', youth_para: 'youth para team', national_para: 'national para team' };
 const DOC_KINDS = ['contract', 'record'];
 const GROUPS = ['athlete', 'coach'];
 const FORM_NAME = {
@@ -39,7 +41,7 @@ function sendPdf(res, buffer, name) {
 
 router.get('/form-templates', requirePerm('forms.view'), ah(async (req, res) => {
   const { rows } = await pool.query(`SELECT ${COLS} FROM form_templates t LEFT JOIN users u ON u.id = t.uploaded_by WHERE t.is_active`);
-  // Always the same eight slots, filled or not, so the page can show what is still missing.
+  // Always the same sixteen slots (four forms of four teams), filled or not, so the page can show what is still missing.
   const slots = TEAMS.flatMap((team) => DOC_KINDS.flatMap((doc_kind) => GROUPS.map((person_group) => ({
     team, doc_kind, person_group, template: rows.find((r) => r.team === team && r.doc_kind === doc_kind && r.person_group === person_group) || null,
   }))));
@@ -60,6 +62,13 @@ router.post('/form-templates', requirePerm('forms.manage'), upload(20).single('f
   }
   const keys = found.forms.map((f) => f.key);
   if (new Set(keys).size !== keys.length) throw badRequest('This file contains the same form more than once. Upload one copy of each form.');
+  // A para team's record asks for the ASEAN Para Games, the others' for the SEA Games: catch a file put under the wrong team.
+  const para = PARA_TEAMS.includes(team);
+  const wrong = found.forms.find((f) => f.games && (f.games === 'para') !== para);
+  if (wrong) {
+    throw badRequest(wrong.games === 'para' ? 'This file is for a para team (it asks for the ASEAN Para Games). Upload it under Youth para team or National para team.'
+      : 'This file is not for a para team (it asks for the SEA Games). Upload it under National team or Development team.', { games: wrong.games });
+  }
   const original = String(req.file.originalname || 'form.pdf').replace(/\.pdf$/i, '');
   const stored = [];
   try {
@@ -140,7 +149,7 @@ const getSamplePhoto = async () => {
 router.get('/form-templates/:id/preview', requirePerm('forms.view'), ah(async (req, res) => {
   const t = await loadTemplate(idParam(req));
   const formKey = `${t.doc_kind}:${t.person_group}`;
-  const { pdf } = await fillForm({ formKey, templateBytes: await fs.readFile(resolveKey(t.file_key)), layout: t.layout, values: previewValues(formKey),
+  const { pdf } = await fillForm({ formKey, templateBytes: await fs.readFile(resolveKey(t.file_key)), layout: t.layout, values: previewValues(formKey, t.layout),
     photo: await getSamplePhoto(), photoScale: await photoScale(), title: `${FORM_NAME[formKey]} (layout check)` });
   sendPdf(res, pdf, `layout-check-${t.doc_kind}-${t.person_group}-${t.team}.pdf`);
 }));
@@ -169,10 +178,18 @@ async function loadPerson(req, K, personId) {
 }
 
 /**
- * The team whose forms a person prints, from their level: senior (ឈុតធំ) → national team, development (ថ្នាល) → development team.
- * A person with no level yet may print either team's forms.
+ * The teams whose forms a person prints. A para team they are registered to in an open season comes first; then the team of
+ * their level: senior (ឈុតធំ) → national team, development (ថ្នាល) → development team. A person with no level yet may print
+ * the forms of both.
  */
-export const formTeamOf = (person) => (person.level === 'senior' ? 'national' : person.level === 'development' ? 'development' : null);
+async function formTeamsOf(kind, person) {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT t.team FROM programme_people pp JOIN team_programmes t ON t.id = pp.programme_id
+      WHERE pp.person_type = $2 AND pp.person_id = $3 AND t.team = ANY($4) AND t.season IN (${OPEN_SEASONS})`,
+    [new Date().getFullYear(), kind, person.id, PARA_TEAMS]);
+  const level = person.level === 'senior' ? ['national'] : person.level === 'development' ? ['development'] : ['national', 'development'];
+  return [...PARA_TEAMS.filter((t) => rows.some((r) => r.team === t)), ...level];
+}
 
 for (const [base, K] of Object.entries(PEOPLE)) {
   // The person's active passport under Documents (the forms fall back to it when no passport is entered).
@@ -181,15 +198,15 @@ for (const [base, K] of Object.entries(PEOPLE)) {
       ORDER BY expiry_date DESC NULLS LAST LIMIT 1`, [K.kind, personId])).rows[0] || null;
   const missingFor = async (person) => missingDetails(person, { kind: K.kind, passport: await registeredPassport(person.id) });
 
-  // Which forms can be printed for this person: only their own team's when their level is set, both teams otherwise;
+  // Which forms can be printed for this person: those of their own teams (see formTeamsOf); what each would leave blank;
   // and which required details are still missing (no form is printed until they are filled in).
   router.get(`/${base}/:id/forms`, requirePerm(`${base}.view`), ah(async (req, res) => {
     const person = await loadPerson(req, K, idParam(req));
-    const team = formTeamOf(person);
+    const teams = await formTeamsOf(K.kind, person);
     const { rows } = await pool.query(
       `SELECT id, doc_kind, team, page_count, period_start, period_end, created_at FROM form_templates
-        WHERE is_active AND person_group = $1 AND ($2::text IS NULL OR team = $2) ORDER BY team DESC, doc_kind`, [K.group, team]);
-    res.json({ forms: rows, missing: await missingFor(person) });
+        WHERE is_active AND person_group = $1 AND team = ANY($2) ORDER BY array_position($2, team), doc_kind`, [K.group, teams]);
+    res.json({ teams, forms: rows, missing: await missingFor(person), open: openDetails(person, { kind: K.kind, para: PARA_TEAMS.includes(teams[0]) }) });
   }));
 
   // The filled-in form as a PDF, ready to print and sign.
@@ -198,8 +215,8 @@ for (const [base, K] of Object.entries(PEOPLE)) {
     const person = await loadPerson(req, K, personId);
     const t = await loadTemplate(templateId);
     if (t.person_group !== K.group) throw badRequest('This form is for another kind of member');
-    const team = formTeamOf(person);
-    if (team && t.team !== team) throw badRequest(`This member is on the ${team === 'national' ? 'national' : 'development'} team: print that team's form`);
+    const teams = await formTeamsOf(K.kind, person);
+    if (!teams.includes(t.team)) throw badRequest(`This form is for another team: this member's forms are those of the ${teams.map((x) => TEAM_EN[x]).join(' and the ')}`);
     const formKey = `${t.doc_kind}:${t.person_group}`;
     if (!FORMS[formKey]) throw notFound();
     // The details the official lists need are required: a form is not produced until they are all filled in.

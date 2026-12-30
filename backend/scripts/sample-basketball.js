@@ -17,7 +17,7 @@ if (process.env.NODE_ENV === 'production') { console.error('Refusing to load sam
 const { pool, withTx } = await import('../src/db/pool.js');
 const { migrate } = await import('../src/db/migrate.js');
 const { seed } = await import('../src/db/seed.js');
-const { profileSchema, sealProfile } = await import('../src/lib/profile.js');
+const { profileSchema, sealProfile, shiftOf, studyTime } = await import('../src/lib/profile.js');
 const { detailsOf } = await import('../src/lib/submissionForm.js');
 const { setPassword } = await import('../src/lib/password.js');
 const { saveFile, removeFile } = await import('../src/lib/storage.js');
@@ -183,9 +183,9 @@ function profileFields(p, i) {
     // Official lists
     record: x.record, bank_account: p.bankAccount, ...(x.foreign ? { engagement: x.foreign.engagement } : {}),
   };
-  if (x.school) { const [name, province, grade, class_name, shift, sector] = x.school; Object.assign(f, { occupation: 'student', school: { name, province, grade, class_name, shift, academic_year: '2025-2026', sector } }); }
-  if (x.university) { const [name, major, year, generation, shift, sector] = x.university; Object.assign(f, { occupation: 'university', university: { name, major, year, generation, shift, academic_year: '2025-2026', sector, province: PP } }); }
-  if (x.work) { const [position, office, department, general_department, ministry] = x.work; Object.assign(f, { occupation: x.contract ? 'contract_officer' : 'civil_servant', work: { position, unit: office, office, department, general_department, ministry, province: PP } }); }
+  if (x.school) { const [name, province, grade, class_name, shift, sector] = x.school; Object.assign(f, { occupation: 'student', school: { name, province, grade, class_name, shift: shiftOf(shift), academic_year: '2025-2026', sector } }); }
+  if (x.university) { const [name, major, year, generation, shift, sector] = x.university; Object.assign(f, { occupation: 'university', university: { name, major, year, generation, ...studyTime(shift), academic_year: '2025-2026', sector, province: PP } }); }
+  if (x.work) { const [position, office, department, general_department, ministry] = x.work; Object.assign(f, { occupation: x.contract ? 'contract_officer' : 'civil_servant', work: { position, office, department, general_department, ministry, province: PP } }); }
   if (x.occupation) f.occupation = x.occupation;
   return f;
 }

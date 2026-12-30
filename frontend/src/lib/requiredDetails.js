@@ -7,9 +7,9 @@ export function requiredPaths({ coach, nationality }, profile = {}) {
   const foreign = Boolean(nationality) && nationality !== 'KH';
   const paths = ['occupation', 'discipline', 'height_cm', 'shirt_size', 'shoe_size'];
   if (!foreign) paths.push('id_card_no');
-  if (profile.occupation === 'student') paths.push('school.name', 'school.province', 'school.grade', 'school.academic_year');
-  if (profile.occupation === 'university') paths.push('university.name', 'university.major', 'university.year', 'university.academic_year');
-  if (CIVIL.includes(profile.occupation)) paths.push('work.position', 'work.unit', 'work.ministry');
+  if (profile.occupation === 'student') paths.push('school.name', 'school.province', 'school.grade', 'school.class_name', 'school.shift', 'school.academic_year');
+  if (profile.occupation === 'university') paths.push('university.name', 'university.province', 'university.major', 'university.year', 'university.generation', 'university.class_days', 'university.shift', 'university.academic_year');
+  if (CIVIL.includes(profile.occupation)) paths.push('work.position', 'work.office', 'work.ministry', 'work.province');
   if (coach && foreign) paths.push('passport_no', 'passport_expiry');
   return new Set(paths);
 }

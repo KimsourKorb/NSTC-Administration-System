@@ -91,6 +91,8 @@ export const OCCUPATION = {
   student: ['សិស្ស', 'School student'], university: ['និស្សិត', 'University student'], civil_servant: ['មន្ត្រីរាជការ', 'Civil servant'],
   contract_officer: ['មន្ត្រីជាប់កិច្ចសន្យា', 'Contract officer'], private: ['ការងារឯកជន', 'Private sector'], none: ['គ្មានការងារ', 'No occupation'],
 };
+export const SHIFT = { morning: ['ព្រឹក', 'Morning'], evening: ['ល្ងាច', 'Evening'], full_time: ['ពេញម៉ោង', 'Full time'] };
+export const CLASS_DAYS = { weekday: ['ចន្ទ-សុក្រ', 'Monday – Friday'], weekend: ['សៅរ៍-អាទិត្យ', 'Saturday – Sunday'] };
 export const LANGUAGE_LEVEL = { none: ['មិនចេះ', 'None'], weak: ['ខ្សោយ', 'Weak'], fair: ['មធ្យម', 'Fair'], good: ['ល្អ', 'Good'], excellent: ['ល្អណាស់', 'Very good'] };
 export const MARITAL = { single: ['នៅលីវ', 'Single'], married: ['មានគ្រួសារ', 'Married'] };
 
